@@ -118,6 +118,10 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var workoutThemePrefs: com.daybook.app.data.workout.WorkoutThemePrefs
     @Inject lateinit var healthRepository: com.daybook.app.data.HealthRepository
     @Inject lateinit var workoutRepository: com.daybook.app.data.WorkoutRepository
+    // Stretches (S4): process-wide run state, and a counter bumped when the ongoing-notification
+    // tap (EXTRA_OPEN_RUNNER) asks to bring the runner screen back.
+    @Inject lateinit var stretchSession: com.daybook.app.stretch.android.StretchSession
+    private val openStretchRunner = MutableStateFlow(0)
 
     private companion object {
         /** Battery fix (finding #4) — see the warm-up call in [onCreate] for why this moved out of
@@ -519,6 +523,10 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun readDeepLink(intent: Intent?) {
+        if (intent?.getBooleanExtra(com.daybook.app.stretch.android.StretchNotifier.EXTRA_OPEN_RUNNER, false) == true) {
+            openStretchRunner.value = openStretchRunner.value + 1
+            intent.removeExtra(com.daybook.app.stretch.android.StretchNotifier.EXTRA_OPEN_RUNNER)
+        }
         val occId = intent?.getStringExtra(NotificationUtils.EXTRA_OPEN_OCCURRENCE_ID)
             ?.takeIf(::isValidOccurrenceId) ?: return
         val isHabit = intent.getBooleanExtra(NotificationUtils.EXTRA_OPEN_IS_HABIT, false)
@@ -770,6 +778,40 @@ class MainActivity : FragmentActivity() {
             { navController.navigate("settings_data") { launchSingleTop = true } }
         }
 
+        // Stretches (S4) — navigation + a defensive observe of the process-wide run state. The
+        // runner opens whenever a run becomes Active (or Finished while away), and the saved
+        // `lastStretchKind` stops a rotation/recreation from re-pushing it after the user left.
+        val goStretchRoutineEdit: (String?) -> Unit = remember(navController) {
+            { id -> navController.navigate(WorkoutRoutes.stretchRoutineEdit(id)) }
+        }
+        val goStretchEdit: (String?) -> Unit = remember(navController) {
+            { id -> navController.navigate(WorkoutRoutes.stretchEdit(id)) }
+        }
+        val goStretchRunner: () -> Unit = remember(navController) {
+            {
+                if (navController.currentBackStackEntry?.destination?.route != WorkoutRoutes.STRETCH_RUN) {
+                    navController.navigate(WorkoutRoutes.STRETCH_RUN) { launchSingleTop = true }
+                }
+            }
+        }
+        val stretchRunState by stretchSession.state.collectAsStateWithLifecycle()
+        val stretchKind = when (stretchRunState) {
+            is com.daybook.app.stretch.engine.StretchState.Active -> 1
+            is com.daybook.app.stretch.engine.StretchState.Finished -> 2
+            else -> 0
+        }
+        var lastStretchKind by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(-1) }
+        LaunchedEffect(stretchKind) {
+            if (stretchKind != 0 && stretchKind != lastStretchKind) goStretchRunner()
+            lastStretchKind = stretchKind
+        }
+        val openRunnerRequest by openStretchRunner.collectAsStateWithLifecycle()
+        LaunchedEffect(openRunnerRequest) {
+            if (openRunnerRequest > 0 &&
+                stretchSession.state.value !is com.daybook.app.stretch.engine.StretchState.Idle
+            ) goStretchRunner()
+        }
+
         // Item 3 — HISTORY/LIBRARY are no longer separate NavHost destinations (they're pager
         // pages inside the single HOME entry), so "in the Beast Mode nav" is now just "is HOME the
         // current back-stack entry", exactly as "onMain" is "is 'main' the current entry" above.
@@ -791,7 +833,10 @@ class MainActivity : FragmentActivity() {
                 // Round B (§7.4) — this slot's destination is repurposed to the Health tab; the
                 // exercise browser (BROWSE mode) survives only via PICK mode from a live session /
                 // routine editor's "+ Add Exercise" (unchanged, §7.3).
-                NavItemSpec(WorkoutRoutes.LIBRARY, com.daybook.app.ui.icons.DaybookIcons.Heart, "Health")
+                NavItemSpec(WorkoutRoutes.LIBRARY, com.daybook.app.ui.icons.DaybookIcons.Heart, "Health"),
+                // Stretches (S4) — fifth pill item (Today + 4 pages); short label so it fits
+                // a 320dp-wide phone (64dp per item, single-line labels ellipsize).
+                NavItemSpec(WorkoutRoutes.STRETCHES, com.daybook.app.ui.icons.DaybookIcons.SelfImprovement, "Stretch")
             )
         }
 
@@ -1138,6 +1183,16 @@ class MainActivity : FragmentActivity() {
                                 contentPadding = scaffoldPadding,
                                 onOpenSettings = goWorkoutSettings
                             )
+                            // Stretches (S4) — explicit branch: the `else` below is Routines, so a
+                            // missing branch would silently render Routines on the new page.
+                            WorkoutRoutes.STRETCHES -> com.daybook.app.ui.stretch.StretchesTabScreen(
+                                contentPadding = scaffoldPadding,
+                                onNewRoutine = { goStretchRoutineEdit(null) },
+                                onEditRoutine = { id -> goStretchRoutineEdit(id) },
+                                onNewStretch = { goStretchEdit(null) },
+                                onEditStretch = { id -> goStretchEdit(id) },
+                                onOpenRunner = goStretchRunner
+                            )
                             else -> WorkoutHomeScreen(
                                 contentPadding = scaffoldPadding,
                                 onOpenWorkoutSettings = goWorkoutSettings,
@@ -1202,6 +1257,21 @@ class MainActivity : FragmentActivity() {
                         onPickExercise = goPickExercise,
                         viewModel = routineEditViewModel
                     )
+                }
+                composable(
+                    WorkoutRoutes.STRETCH_ROUTINE_EDIT,
+                    arguments = listOf(navArgument("routineId") { type = NavType.StringType; nullable = true; defaultValue = null })
+                ) {
+                    com.daybook.app.ui.stretch.StretchRoutineEditScreen(onNavigateBack = { navController.popBackStack() })
+                }
+                composable(
+                    WorkoutRoutes.STRETCH_EDIT,
+                    arguments = listOf(navArgument("stretchId") { type = NavType.StringType; nullable = true; defaultValue = null })
+                ) {
+                    com.daybook.app.ui.stretch.StretchEditScreen(onNavigateBack = { navController.popBackStack() })
+                }
+                composable(WorkoutRoutes.STRETCH_RUN) {
+                    com.daybook.app.ui.stretch.StretchRunnerScreen(onNavigateBack = { navController.popBackStack() })
                 }
                 composable(WorkoutRoutes.SESSION) { backStackEntry ->
                     val sessionId = backStackEntry.arguments?.getString("sessionId") ?: ""
