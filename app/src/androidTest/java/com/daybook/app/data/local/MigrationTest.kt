@@ -1960,6 +1960,41 @@ class MigrationTest {
         helper.runMigrationsAndValidate(TEST_DB, 39, true, *ALL_MIGRATIONS.drop(1).toTypedArray())
     }
 
+    // -------------------------------------------------- v39 -> v40 (multi-day snooze + indexes)
+
+    @Test
+    @Throws(IOException::class)
+    fun migrate39To40_addsStartedColumnSnoozeTableAndIndexes() {
+        helper.createDatabase(TEST_DB, 39).apply {
+            execSQL("UPDATE app_settings SET user_name = 'Alex', cooldown_days = 12, cooldown_until_epoch = 99 WHERE id = 1")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(TEST_DB, 40, true, MIGRATION_39_40)
+        db.query("SELECT user_name, cooldown_days, cooldown_until_epoch, cooldown_started_epoch FROM app_settings WHERE id = 1").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("Alex", c.getString(0))
+            assertEquals(12, c.getInt(1))
+            assertEquals(99L, c.getLong(2))
+            assertEquals(0L, c.getLong(3))
+        }
+        db.execSQL("INSERT INTO item_snoozes (item_id, item_type, started_epoch, until_epoch) VALUES ('h1', 'HABIT', 1, 2)")
+        db.query("SELECT item_type, until_epoch FROM item_snoozes WHERE item_id = 'h1'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("HABIT", c.getString(0))
+            assertEquals(2L, c.getLong(1))
+        }
+        db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('index_habit_occurrences_local_date', 'index_food_med_occurrences_local_date', 'index_habit_events_timestamp', 'index_food_med_events_timestamp')").use { c ->
+            assertEquals(4, c.count)
+        }
+    }
+
+    @Test
+    @Throws(IOException::class)
+    fun migrateAll_3To40() {
+        helper.createDatabase(TEST_DB, 3).close()
+        helper.runMigrationsAndValidate(TEST_DB, 40, true, *ALL_MIGRATIONS.drop(1).toTypedArray())
+    }
+
     @Test
     @Throws(IOException::class)
     fun migrateAll_3To8() {

@@ -173,7 +173,7 @@ interface HabitOccurrenceDao {
      * extra clear so a device-zone shift cannot strand a re-imported row near a month boundary.
      * Deliberately `status = 'PENDING'` only — resolved rows are handled by the Phase 3 S15 merge.
      */
-    @Query("DELETE FROM habit_occurrences WHERE substr(local_date, 1, 7) = :monthPrefix AND status = 'PENDING'")
+    @Query("DELETE FROM habit_occurrences WHERE local_date >= :monthPrefix AND local_date < (:monthPrefix || '.') AND status = 'PENDING'")
     suspend fun deletePendingByLocalMonth(monthPrefix: String)
 
     /**
@@ -184,7 +184,7 @@ interface HabitOccurrenceDao {
      * is never touched) and not named by [keep] (the cloud's incoming ids + live SHOWN-pending
      * rows). A subsequent `syncAll()` regenerates any window slot this removes.
      */
-    @Query("DELETE FROM habit_occurrences WHERE substr(local_date, 1, 7) = :monthPrefix AND status = 'PENDING' AND scheduled_for < :before AND id NOT IN (:keep)")
+    @Query("DELETE FROM habit_occurrences WHERE local_date >= :monthPrefix AND local_date < (:monthPrefix || '.') AND status = 'PENDING' AND scheduled_for < :before AND id NOT IN (:keep)")
     suspend fun deletePendingByLocalMonthBefore(monthPrefix: String, before: Long, keep: List<String>)
 
     /**
@@ -199,7 +199,7 @@ interface HabitOccurrenceDao {
      * chunks. Filtering in Kotlin against the full `keep` set, then deleting by explicit id list,
      * is what keeps this correct.)
      */
-    @Query("SELECT id FROM habit_occurrences WHERE substr(local_date, 1, 7) = :monthPrefix AND status = 'PENDING' AND scheduled_for < :before")
+    @Query("SELECT id FROM habit_occurrences WHERE local_date >= :monthPrefix AND local_date < (:monthPrefix || '.') AND status = 'PENDING' AND scheduled_for < :before")
     suspend fun pendingIdsByLocalMonthBefore(monthPrefix: String, before: Long): List<String>
 
     // --- Detail timeline paging (v0.5.3 Phase 3 A4) ---
@@ -242,4 +242,13 @@ interface HabitOccurrenceDao {
     /** Draft auto-save (B1) — persists the in-progress answer snapshot without resolving the slot. */
     @Query("UPDATE habit_occurrences SET qa_json = :qaJson WHERE id = :occurrenceId AND status = 'PENDING'")
     suspend fun saveJournalDraft(occurrenceId: String, qaJson: String)
+
+    /** Notification break sweep (DB v40): PENDING rows of this item scheduled in `[from, to)`.
+     *  Status-only like the 24h stale sweep (no event, no `responded_at`), so a re-run writes nothing. */
+    @Query("UPDATE habit_occurrences SET status = 'SKIPPED' WHERE habit_id = :habitId AND status = 'PENDING' AND scheduled_for >= :from AND scheduled_for < :to")
+    suspend fun skipPendingBetween(habitId: String, from: Long, to: Long)
+
+    /** Alarm-cancel keys of the PENDING rows in `[from, to)`; read BEFORE [skipPendingBetween]. */
+    @Query("SELECT id, notification_id FROM habit_occurrences WHERE habit_id = :habitId AND status = 'PENDING' AND scheduled_for >= :from AND scheduled_for < :to")
+    suspend fun pendingAlarmRefsBetween(habitId: String, from: Long, to: Long): List<PendingAlarmRef>
 }

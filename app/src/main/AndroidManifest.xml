@@ -130,7 +130,7 @@
 
         <receiver
             android:name=".util.alarm.BootCompletedReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <!-- LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 15 (N-9): LOCKED_BOOT_COMPLETED removed

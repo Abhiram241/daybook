@@ -1033,6 +1033,24 @@ val MIGRATION_38_39 = object : Migration(38, 39) {
 }
 
 /**
+ * v40: break start column (lower bound of the Skipped sweep), the device-local per-item snooze
+ * table, and lookup indexes (names match Room's auto names). All additive.
+ */
+val MIGRATION_39_40 = object : Migration(39, 40) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE app_settings ADD COLUMN cooldown_started_epoch INTEGER NOT NULL DEFAULT 0")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `item_snoozes` (`item_id` TEXT NOT NULL, `item_type` TEXT NOT NULL, " +
+                "`started_epoch` INTEGER NOT NULL, `until_epoch` INTEGER NOT NULL, PRIMARY KEY(`item_id`))"
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_habit_occurrences_local_date` ON `habit_occurrences` (`local_date`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_food_med_occurrences_local_date` ON `food_med_occurrences` (`local_date`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_habit_events_timestamp` ON `habit_events` (`timestamp`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_food_med_events_timestamp` ON `food_med_events` (`timestamp`)")
+    }
+}
+
+/**
  * DI-2 fix (AUDIT_2026-09-16.md) — the single source of truth for "every migration this app has
  * ever shipped, in order", shared by [com.daybook.app.di.DatabaseModule.provideDatabase] and the
  * instrumented `MigrationTest.fullOpenAtLatestVersion()`. Before this fix the two lists were
@@ -1049,5 +1067,5 @@ val ALL_MIGRATIONS: Array<Migration> = arrayOf(
     MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
     MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33,
     MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38,
-    MIGRATION_38_39
+    MIGRATION_38_39, MIGRATION_39_40
 )

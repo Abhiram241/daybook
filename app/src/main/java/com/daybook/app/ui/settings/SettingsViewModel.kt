@@ -23,9 +23,12 @@ import com.daybook.app.ui.theme.clampCornerScale
 import com.daybook.app.util.CrashHandler
 import com.daybook.app.util.JsonUtils
 import com.daybook.app.util.StorageUtils
+import com.daybook.app.util.runCatchingCancellable
+import com.daybook.app.util.stateInSafe
 import com.daybook.app.util.notification.NotificationUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.daybook.app.util.BACKUP_IMPORT_MAX_BYTES
@@ -36,7 +39,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
@@ -93,12 +95,12 @@ class SettingsViewModel @Inject constructor(
 
     /** Room-backed; both this screen and MainActivity observe the same stream. */
     val settings: StateFlow<AppSettings?> = settingsRepository.observeSettings()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     // v0.5.2 SD-g: app-wide BATCH habit check-in time. Device-local — not synced, not backed up.
     val habitCheckinTime: StateFlow<String> =
         settingsRepository.observeSettings().map { it.habitCheckinTime }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "21:00")
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), "21:00")
 
     fun setHabitCheckinTime(t: LocalTime) {
         safeLaunch {
@@ -142,7 +144,7 @@ class SettingsViewModel @Inject constructor(
     /** Absolute path of the stored profile photo, or null when none is set. */
     val profilePhotoPath: StateFlow<String?> = settingsRepository.observeSettings()
         .map { it.profilePhotoPath }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _photoError = MutableStateFlow<String?>(null)
     /** Non-null when the last pick could not be read/decoded; UI may show it and then ignore it. */
@@ -156,6 +158,8 @@ class SettingsViewModel @Inject constructor(
                 val path = profilePhotoStore.save(uri)
                 settingsRepository.setProfilePhotoPath(path)
                 android.util.Log.i("ProfilePhoto", "persisted path=$path")
+            } catch (c: CancellationException) {
+                throw c
             } catch (e: Exception) {
                 android.util.Log.w("ProfilePhoto", "save failed for $uri", e)
                 _photoError.value = "Couldn't use that photo: ${e.message}"
@@ -198,7 +202,7 @@ class SettingsViewModel @Inject constructor(
     /** App-wide typeface. The theme is reactive (Section 1.3) so the whole app restyles at once. */
     val fontChoice: StateFlow<FontChoice> = settingsRepository.observeSettings()
         .map { FontChoice.fromKeyOrDefault(it.fontChoice) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FontChoice.DEFAULT)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), FontChoice.DEFAULT)
 
     fun setFontChoice(key: String) {
         safeLaunch { settingsRepository.setFontChoice(key) }
@@ -209,7 +213,7 @@ class SettingsViewModel @Inject constructor(
     // mirror written by the repo removes the cold-start flash on the next launch.
     val themeMode: StateFlow<ThemeMode> = settingsRepository.observeSettings()
         .map { ThemeMode.fromKeyOrDefault(it.themeMode) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThemeMode.DEFAULT)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThemeMode.DEFAULT)
 
     fun setThemeMode(mode: ThemeMode) {
         safeLaunch { settingsRepository.setThemeMode(mode.storageKey) }
@@ -220,15 +224,15 @@ class SettingsViewModel @Inject constructor(
     // observes the same underlying settings stream (via OnboardingViewModel).
     val darkStyle: StateFlow<DarkStyle> = settingsRepository.observeSettings()
         .map { DarkStyle.fromKeyOrDefault(it.darkStyle) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DarkStyle.DEFAULT)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), DarkStyle.DEFAULT)
 
     val lightStyle: StateFlow<LightStyle> = settingsRepository.observeSettings()
         .map { LightStyle.fromKeyOrDefault(it.lightStyle) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LightStyle.DEFAULT)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), LightStyle.DEFAULT)
 
     val cornerScale: StateFlow<Float> = settingsRepository.observeSettings()
         .map { clampCornerScale(it.cornerScale) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.daybook.app.ui.theme.DEFAULT_CORNER_SCALE)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.daybook.app.ui.theme.DEFAULT_CORNER_SCALE)
 
     fun setDarkStyle(style: DarkStyle) {
         safeLaunch { settingsRepository.setDarkStyle(style.storageKey) }
@@ -251,7 +255,7 @@ class SettingsViewModel @Inject constructor(
 
     private fun <T> col(sel: (AppSettings) -> T, initial: T): StateFlow<T> =
         settingsRepository.observeSettings().map(sel)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
 
     // rec 1 — Today & calendar
     val weekStart: StateFlow<String> = col({ it.weekStart }, "MONDAY")
@@ -308,12 +312,16 @@ class SettingsViewModel @Inject constructor(
 
     // Cooldown / notification break.
     val cooldownDays: StateFlow<Int> = col({ it.cooldownDays }, 7)
-    val cooldownUntilEpoch: StateFlow<Long> = col({ it.cooldownUntilEpoch }, 0L)
+    /** End of the ACTIVE break, 0 when none; flips to 0 at the end time without any other write. */
+    val cooldownUntilEpoch: StateFlow<Long> = settingsRepository.cooldownUntilActive()
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
     val isCooldownActive: StateFlow<Boolean> = settingsRepository.isCooldownActive()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
-    fun startCooldown(days: Int) = safeLaunch { settingsRepository.startCooldown(days) }
-    fun clearCooldown() = safeLaunch { settingsRepository.clearCooldown() }
+    /** Sweeps nothing new, arms through the break, schedules the expiry worker. */
+    fun startCooldown(days: Int) = safeLaunch(Dispatchers.IO) { runCatchingCancellable { occurrenceScheduler.startBreak(days) } }
+    /** Ends the break now: Skipped records written once, alarms re-armed at once. */
+    fun clearCooldown() = safeLaunch(Dispatchers.IO) { runCatchingCancellable { occurrenceScheduler.endBreak() } }
 
     // rec 6 — streak display
     val streakMode: StateFlow<String> = col({ it.streakMode }, "STRICT")
@@ -368,6 +376,8 @@ class SettingsViewModel @Inject constructor(
                 }
                 _exportResult.value =
                     "Exported ${backup.days.size} days ($lo – $hi) to $location"
+            } catch (c: CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 // Phase 13 (C-14): Throwable, not Exception — see importFromUri's identical note.
                 _exportResult.value = "Export failed: ${t.message}"
@@ -409,6 +419,8 @@ class SettingsViewModel @Inject constructor(
                 }
                 _exportResult.value =
                     "Exported ${backup.days.size} days ($lo – $hi) to $location"
+            } catch (c: CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 _exportResult.value = "Export failed: ${t.message}"
             } finally {
@@ -439,6 +451,8 @@ class SettingsViewModel @Inject constructor(
                 } finally {
                     cloudSync.endRangeExport()
                 }
+            } catch (c: CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 // Phase 13 (C-14): Throwable, not Exception — see importFromUri's identical note.
                 _exportResult.value = "Share failed: ${t.message}"
@@ -479,6 +493,8 @@ class SettingsViewModel @Inject constructor(
                 } else {
                     "Import failed: ${result.message}"
                 }
+            } catch (c: CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 // Phase 13 (C-14): was `catch (e: Exception)` — a slipped-through OutOfMemoryError
                 // (an `Error`, not an `Exception`) used to propagate past this handler entirely
@@ -528,6 +544,8 @@ class SettingsViewModel @Inject constructor(
                 if (outcome is HevyImportOutcome.Success && outcome.newExerciseIds.isNotEmpty()) {
                     _newHevyExerciseIds.value = outcome.newExerciseIds
                 }
+            } catch (c: CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 _importResult.value = "Couldn't import: something went wrong and nothing was changed."
             } finally {

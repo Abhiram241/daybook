@@ -57,7 +57,7 @@ interface HabitEventDao {
      * unbounded. Must run BEFORE the occurrence rows are deleted — the subquery resolves against
      * them.
      */
-    @Query("DELETE FROM habit_events WHERE occurrence_id IN (SELECT id FROM habit_occurrences WHERE substr(local_date, 1, 7) = :monthPrefix)")
+    @Query("DELETE FROM habit_events WHERE occurrence_id IN (SELECT id FROM habit_occurrences WHERE local_date >= :monthPrefix AND local_date < (:monthPrefix || '.'))")
     suspend fun deleteForLocalMonth(monthPrefix: String)
 
     /**

@@ -58,7 +58,9 @@ data class Habit(
     indices = [
         Index(value = ["habit_id", "scheduled_for"], unique = true),
         Index(value = ["scheduled_for"]),
-        Index(value = ["status", "scheduled_for"])
+        Index(value = ["status", "scheduled_for"]),
+        // v40 (perf): month-clear queries range-scan local_date instead of substr() full scans.
+        Index(value = ["local_date"])
     ])
 data class HabitOccurrence(
     @PrimaryKey @ColumnInfo(name = "id") val id: String,
@@ -89,7 +91,9 @@ data class HabitOccurrence(
     // makes the Detail "Activity" query a straight indexed LIMIT with no join to habit_occurrences.
     indices = [
         Index(value = ["occurrence_id"]),
-        Index(value = ["item_id", "timestamp"])
+        Index(value = ["item_id", "timestamp"]),
+        // v40 (perf).
+        Index(value = ["timestamp"])
     ]
 )
 data class HabitEvent(
@@ -142,7 +146,9 @@ data class FoodMedTask(
     indices = [
         Index(value = ["task_id", "scheduled_for"], unique = true),
         Index(value = ["scheduled_for"]),
-        Index(value = ["status", "scheduled_for"])
+        Index(value = ["status", "scheduled_for"]),
+        // v40 (perf): month-clear queries range-scan local_date instead of substr() full scans.
+        Index(value = ["local_date"])
     ])
 data class FoodMedOccurrence(
     @PrimaryKey @ColumnInfo(name = "id") val id: String,
@@ -179,7 +185,9 @@ data class FoodMedOccurrence(
     // v0.5.2 D6 + v0.5.3 Phase 2 (A4) — see HabitEvent.
     indices = [
         Index(value = ["occurrence_id"]),
-        Index(value = ["item_id", "timestamp"])
+        Index(value = ["item_id", "timestamp"]),
+        // v40 (perf).
+        Index(value = ["timestamp"])
     ]
 )
 data class FoodMedEvent(
@@ -471,8 +479,28 @@ data class AppSettings(
     /** User's chosen break length in days (1–30). Remembered for the slider. Default 7. */
     @ColumnInfo(name = "cooldown_days", defaultValue = "7") val cooldownDays: Int = 7,
     /** Epoch-millis when the current break ends; 0 = no break active. */
-    @ColumnInfo(name = "cooldown_until_epoch", defaultValue = "0") val cooldownUntilEpoch: Long = 0L
+    @ColumnInfo(name = "cooldown_until_epoch", defaultValue = "0") val cooldownUntilEpoch: Long = 0L,
+    /** v40: epoch-millis when the current break began; 0 = none. Lower bound of the Skipped sweep. */
+    @ColumnInfo(name = "cooldown_started_epoch", defaultValue = "0") val cooldownStartedEpoch: Long = 0L
 )
+
+/**
+ * v40: a per-item multi-day snooze (one habit or one food/med task, hydration included).
+ * Device-local, like the global break: NOT in BackupModel, ContentHash, DATA_TABLES or export.
+ * [itemType] is [ItemSnooze.TYPE_HABIT] or [ItemSnooze.TYPE_TASK].
+ */
+@Entity(tableName = "item_snoozes")
+data class ItemSnooze(
+    @PrimaryKey @ColumnInfo(name = "item_id") val itemId: String,
+    @ColumnInfo(name = "item_type") val itemType: String,
+    @ColumnInfo(name = "started_epoch") val startedEpoch: Long,
+    @ColumnInfo(name = "until_epoch") val untilEpoch: Long
+) {
+    companion object {
+        const val TYPE_HABIT = "HABIT"
+        const val TYPE_TASK = "TASK"
+    }
+}
 
 /**
  * Optional per-card pastel tint override. AUTO = auto-assign by list position.

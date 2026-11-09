@@ -311,16 +311,32 @@ class HomeViewModel @Inject constructor(
         safeLaunch {
             while (isActive) {
                 delay(millisUntilNextBoundary())
-                val prevToday = _now.value.toLocalDate()
-                val fresh = LocalDateTime.now()
-                _now.value = fresh
-                // If the user was parked on "today", roll the selection over with the date.
-                if (fresh.toLocalDate() != prevToday && _selectedDate.value == prevToday) {
-                    _selectedDate.value = fresh.toLocalDate()
-                }
+                rollNow(force = true)
             }
         }
     }
+
+    /** F-037: `delay()` runs on the uptime clock, so it stalls in deep sleep and the day/greeting
+     *  can stay on yesterday after an overnight lock. The screen calls this on ON_RESUME and on
+     *  DATE/TIME/TIMEZONE_CHANGED broadcasts. */
+    fun onResume() = rollNow(force = false)
+
+    private fun rollNow(force: Boolean) {
+        val prev = _now.value
+        val fresh = LocalDateTime.now()
+        // Resume path: skip the write unless the date or greeting bucket actually changed, so a
+        // plain resume does not re-trigger every `_now` collector.
+        if (!force && fresh.toLocalDate() == prev.toLocalDate() &&
+            greetingBucket(fresh.hour) == greetingBucket(prev.hour)
+        ) return
+        _now.value = fresh
+        // If the user was parked on "today", roll the selection over with the date.
+        if (fresh.toLocalDate() != prev.toLocalDate() && _selectedDate.value == prev.toLocalDate()) {
+            _selectedDate.value = fresh.toLocalDate()
+        }
+    }
+
+    private fun greetingBucket(hour: Int): Int = intArrayOf(5, 12, 17, 22).count { hour >= it }
 
     private companion object {
         /**

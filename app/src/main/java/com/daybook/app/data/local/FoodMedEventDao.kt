@@ -36,7 +36,7 @@ interface FoodMedEventDao {
 
     /** v0.5.3 Phase 3 (A3) — see [HabitEventDao.deleteForLocalMonth]; food/med side. Run BEFORE the
      *  occurrence delete — the subquery resolves against `food_med_occurrences`. */
-    @Query("DELETE FROM food_med_events WHERE occurrence_id IN (SELECT id FROM food_med_occurrences WHERE substr(local_date, 1, 7) = :monthPrefix)")
+    @Query("DELETE FROM food_med_events WHERE occurrence_id IN (SELECT id FROM food_med_occurrences WHERE local_date >= :monthPrefix AND local_date < (:monthPrefix || '.'))")
     suspend fun deleteForLocalMonth(monthPrefix: String)
 
     /**
