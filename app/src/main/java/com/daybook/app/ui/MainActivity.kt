@@ -519,7 +519,8 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun readDeepLink(intent: Intent?) {
-        val occId = intent?.getStringExtra(NotificationUtils.EXTRA_OPEN_OCCURRENCE_ID) ?: return
+        val occId = intent?.getStringExtra(NotificationUtils.EXTRA_OPEN_OCCURRENCE_ID)
+            ?.takeIf(::isValidOccurrenceId) ?: return
         val isHabit = intent.getBooleanExtra(NotificationUtils.EXTRA_OPEN_IS_HABIT, false)
         deepLinkOccurrence.value = occId to isHabit
     }
@@ -562,7 +563,7 @@ class MainActivity : FragmentActivity() {
             }
             if (isJournal) {
                 deepLinkOccurrence.value = null
-                navController.navigate("journal/$occId/0") { launchSingleTop = true }
+                runCatching { navController.navigate("journal/$occId/0") { launchSingleTop = true } }
                 return@LaunchedEffect
             }
             // Journal-as-habit round: the habit-side counterpart. A tapped notification always
@@ -574,11 +575,11 @@ class MainActivity : FragmentActivity() {
             }
             if (isHabitJournal) {
                 deepLinkOccurrence.value = null
-                navController.navigate("habit_journal_chat/$occId/0") { launchSingleTop = true }
+                runCatching { navController.navigate("habit_journal_chat/$occId/0") { launchSingleTop = true } }
                 return@LaunchedEffect
             }
             deepLinkOccurrence.value = null
-            navController.navigate("respond/$occId?isHabit=$isHabit") { launchSingleTop = true }
+            runCatching { navController.navigate("respond/$occId?isHabit=$isHabit") { launchSingleTop = true } }
         }
 
         val navBackStackEntry by navController.currentBackStackEntryAsState()

@@ -26,10 +26,18 @@ private val decodeJson = Json { ignoreUnknownKeys = true }
 fun encodeApiKeysJson(keys: Map<String, String>): String =
     encodeJson.encodeToString(ApiKeysFile.serializer(), ApiKeysFile(keys = keys))
 
+/** F-067: import caps. */
+const val API_KEYS_MAX_BYTES = 64 * 1024
+private const val API_KEYS_MAX_ENTRIES = 20
+private const val API_KEYS_MAX_KEY_LENGTH = 512
+
 /** Never throws — a malformed file, a wrong `formatVersion`, or non-JSON text all just return
  *  null so the caller can show a clear rejection message instead of crashing. */
 fun decodeApiKeysJson(text: String): Map<String, String>? = runCatching {
+    if (text.length > API_KEYS_MAX_BYTES) return null
     val parsed = decodeJson.decodeFromString(ApiKeysFile.serializer(), text)
     if (parsed.formatVersion != API_KEYS_FORMAT_VERSION) return null
+    if (parsed.keys.size > API_KEYS_MAX_ENTRIES) return null
+    if (parsed.keys.any { (k, v) -> k.length > API_KEYS_MAX_KEY_LENGTH || v.length > API_KEYS_MAX_KEY_LENGTH }) return null
     parsed.keys
 }.getOrNull()

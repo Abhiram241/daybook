@@ -1,17 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Health log (meals, medication times, free-text notes) lives in the Room database under
-  databases/. An explicit <include domain="sharedpref"> means ONLY shared preferences are
-  eligible for cloud backup and device-to-device transfer — the database is excluded by
-  omission. The app ships an explicit export/import flow for moving data deliberately.
+  API 31+ backup and device-transfer rules. An explicit <include> means ONLY the listed files
+  are eligible; everything else is excluded by omission: the Room database, daybook_prefs (sync
+  hashes, pending pushes, device id), daybook_lock*, daybook_ai_keys*, notification_id_seq.
+  Never include path="." for sharedpref. The app ships an explicit export/import flow for
+  moving data deliberately.
 -->
 <data-extraction-rules>
   <cloud-backup>
-    <include domain="sharedpref" path="." />
-    <exclude domain="sharedpref" path="device_id.xml" />
+    <include domain="sharedpref" path="haptics_prefs.xml" />
+    <include domain="sharedpref" path="beast_mode_prefs.xml" />
   </cloud-backup>
   <device-transfer>
-    <include domain="sharedpref" path="." />
-    <exclude domain="sharedpref" path="device_id.xml" />
+    <include domain="sharedpref" path="haptics_prefs.xml" />
+    <include domain="sharedpref" path="beast_mode_prefs.xml" />
   </device-transfer>
 </data-extraction-rules>

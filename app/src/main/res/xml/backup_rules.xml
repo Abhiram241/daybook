@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Legacy (API < 31) full-backup rules. An explicit <include> means ONLY what's listed is
-  eligible for Google Drive auto-backup — so the Room health database (databases/*) is
-  already excluded by omission. The app ships an explicit export/import flow for moving
-  data deliberately.
+  eligible for Google Drive auto-backup, so everything else (Room database, daybook_prefs with
+  sync state, daybook_lock*, daybook_ai_keys*, notification_id_seq, ...) is excluded by omission.
+  Never include path="." for sharedpref: new prefs files must stay out of backup by default.
+  Encrypted prefs must never be restored (Keystore keys do not travel with the backup).
 -->
 <full-backup-content>
-  <include domain="sharedpref" path="." />
+  <include domain="sharedpref" path="haptics_prefs.xml" />
+  <include domain="sharedpref" path="beast_mode_prefs.xml" />
 </full-backup-content>

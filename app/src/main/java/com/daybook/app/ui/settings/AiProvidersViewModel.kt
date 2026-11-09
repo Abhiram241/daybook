@@ -31,8 +31,13 @@ import javax.inject.Inject
 @HiltViewModel
 class AiProvidersViewModel @Inject constructor(
     private val keyStore: AiKeyStore,
-    private val storageUtils: StorageUtils
+    private val storageUtils: StorageUtils,
+    private val privacyPrefs: com.daybook.app.data.PrivacyPrefs
 ) : ViewModel() {
+
+    /** SEC-007: whether the one-time AI data-sharing consent has been given. */
+    val aiConsentAccepted: Boolean get() = privacyPrefs.aiConsentAccepted
+    fun acceptAiConsent() { privacyPrefs.aiConsentAccepted = true }
 
     val providerStates: StateFlow<Map<AiProviderId, AiProviderState>> =
         keyStore.states.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
@@ -154,9 +159,15 @@ class AiProvidersViewModel @Inject constructor(
             _isBusyWithKeysFile.value = true
             _keysFileResult.value = null
             try {
-                val json = withContext(Dispatchers.IO) { storageUtils.readText(uri) }
+                // F-067: refuse oversized files before reading, then read with a hard byte cap.
+                val size = withContext(Dispatchers.IO) { storageUtils.fileSizeBytes(uri) }
+                if (size != null && size > API_KEYS_MAX_BYTES) {
+                    _keysFileResult.value = "That file is too large to be a Daybook API-keys export."
+                    return@safeLaunch
+                }
+                val json = withContext(Dispatchers.IO) { storageUtils.readTextCapped(uri, API_KEYS_MAX_BYTES) }
                 if (json.isNullOrBlank()) {
-                    _keysFileResult.value = "Could not read the selected file"
+                    _keysFileResult.value = "Could not read the selected file (or it is too large)."
                     return@safeLaunch
                 }
                 val keys = decodeApiKeysJson(json)

@@ -122,7 +122,10 @@ fun DaybookTextField(
     minLines: Int = 1,
     tint: CardTint? = null,
     /** Overrides the default sentence-capitalised text keyboard (e.g. a numeric amount field). */
-    keyboardOptions: KeyboardOptions? = null
+    keyboardOptions: KeyboardOptions? = null,
+    /** Additive (SEC-015): e.g. PasswordVisualTransformation() to mask an API key field. */
+    visualTransformation: androidx.compose.ui.text.input.VisualTransformation =
+        androidx.compose.ui.text.input.VisualTransformation.None
 ) {
     val boxBg = tint?.fillRaised ?: DaybookColors.SurfaceElevated
     val textColor = tint?.onFill ?: DaybookColors.TextPrimary
@@ -169,6 +172,7 @@ fun DaybookTextField(
                     MaterialTheme.typography.bodyLarge
                 ).copy(color = textColor),
                 cursorBrush = SolidColor(cursorColor),
+                visualTransformation = visualTransformation,
                 keyboardOptions = keyboardOptions ?: KeyboardOptions(
                     capitalization = KeyboardCapitalization.Sentences,
                     imeAction = if (singleLine) ImeAction.Done else ImeAction.Default

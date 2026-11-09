@@ -86,6 +86,7 @@ class DailyReportViewModel @Inject constructor(
     private val repository: DailyReportRepository,
     private val appSettingsRepository: AppSettingsRepository,
     private val aiKeyStore: AiKeyStore,
+    private val privacyPrefs: com.daybook.app.data.PrivacyPrefs,
     private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
@@ -198,12 +199,35 @@ class DailyReportViewModel @Inject constructor(
 
     fun setModel(model: String) { _selectedModel.value = model }
 
+    /** SEC-007: which send action is waiting on the one-time AI consent dialog (null = none). */
+    enum class PendingAiAction { GENERATE, CHAT }
+
+    private val _pendingConsent = MutableStateFlow<PendingAiAction?>(null)
+    val pendingConsent: StateFlow<PendingAiAction?> = _pendingConsent.asStateFlow()
+
+    fun acceptAiConsent() {
+        privacyPrefs.aiConsentAccepted = true
+        val action = _pendingConsent.value
+        _pendingConsent.value = null
+        when (action) {
+            PendingAiAction.GENERATE -> generate()
+            PendingAiAction.CHAT -> sendChatMessage()
+            null -> Unit
+        }
+    }
+
+    fun declineAiConsent() { _pendingConsent.value = null }
+
     /** §3.5 — synchronous, user-triggered suspend call only; no retry loop, no background worker. */
     fun generate() {
         // H2 — mirrors sendChatMessage()'s existing `_chatSending.value` re-entrancy guard: a
         // second rapid tap before recomposition disables the button must not launch a second
         // concurrent generation that races the first for `saveAiSummary`'s upsert.
         if (_isGenerating.value) return
+        if (!privacyPrefs.aiConsentAccepted) {
+            _pendingConsent.value = PendingAiAction.GENERATE
+            return
+        }
         val state = uiState.value
         val provider = state.selectedProvider
         val model = state.selectedModel.trim()
@@ -429,6 +453,10 @@ class DailyReportViewModel @Inject constructor(
     fun sendChatMessage() {
         val draft = _chatDraft.value.trim()
         if (draft.isBlank() || _chatSending.value) return
+        if (!privacyPrefs.aiConsentAccepted) {
+            _pendingConsent.value = PendingAiAction.CHAT
+            return
+        }
         val state = uiState.value
         val provider = state.selectedProvider ?: return
         val model = state.selectedModel.trim()

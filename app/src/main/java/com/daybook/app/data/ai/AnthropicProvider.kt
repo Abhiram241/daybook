@@ -80,7 +80,7 @@ class AnthropicProvider(
                     val parsed = runCatching { json.decodeFromString(MessagesResponse.serializer(), text) }.getOrNull()
                     val content = parsed?.content?.joinToString("") { it.text.orEmpty() }?.trim()
                     if (content.isNullOrBlank()) {
-                        Log.e(TAG, "empty/unparseable response body: $text")
+                        Log.e(TAG, "empty/unparseable response, length=${text.length}")
                         AiResult.Failure("$id returned an empty response. Try again in a moment.")
                     } else {
                         AiResult.Success(content)

@@ -100,7 +100,7 @@ class OpenAiCompatibleProvider(
                     val parsed = runCatching { json.decodeFromString(ChatResponse.serializer(), text) }.getOrNull()
                     val content = parsed?.choices?.firstOrNull()?.message?.content?.trim()
                     if (content.isNullOrBlank()) {
-                        Log.e(TAG, "$id: empty/unparseable response body: $text")
+                        Log.e(TAG, "$id: empty/unparseable response, length=${text.length}")
                         AiResult.Failure("$id returned an empty response. Try again in a moment.")
                     } else {
                         AiResult.Success(content)
@@ -173,6 +173,8 @@ class OpenAiCompatibleProvider(
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .build()
         }
 
@@ -190,7 +192,7 @@ class OpenAiCompatibleProvider(
 /** Shared by every adapter — a plain-language sentence per common HTTP status (C9), never a raw
  *  status code or response body surfaced to the UI. */
 internal fun friendlyHttpError(providerLabel: String, code: Int, rawBody: String): String {
-    android.util.Log.e("AiProvider", "$providerLabel HTTP $code: $rawBody")
+    android.util.Log.e("AiProvider", "$providerLabel HTTP $code, bodyLength=${rawBody.length}")
     return when (code) {
         401, 403 -> "That key was rejected by $providerLabel."
         404 -> "$providerLabel didn't recognise that model name."
