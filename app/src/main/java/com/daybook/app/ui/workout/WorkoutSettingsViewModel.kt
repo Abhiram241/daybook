@@ -305,7 +305,7 @@ class WorkoutSettingsViewModel @Inject constructor(
                 }
                 val result = exportImportRepository.importBeastModeBackup(json)
                 _beastImportResult.value = if (result.success) {
-                    runCatching { cloudSyncRepository.onLocalDataReplaced(result.coveredMonths) }
+                    cloudSyncRepository.finishImport(result.coveredMonths, fullReplace = false)
                     "Import successful: ${result.message ?: "Beast Mode data imported"}"
                 } else {
                     "Import failed: ${result.message}"

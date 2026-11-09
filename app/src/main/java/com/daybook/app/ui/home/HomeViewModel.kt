@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.Duration
@@ -300,7 +301,8 @@ class HomeViewModel @Inject constructor(
                     // never evicts it out from under the user; unpin the one just left.
                     pinnedMonth?.let { if (it != month) cloudSync.unpinMonth(it) }
                     pinnedMonth = month
-                    runCatching { cloudSync.ensureMonthHydrated(month) }
+                    com.daybook.app.util.runCatchingCancellable { cloudSync.ensureMonthHydrated(month) }
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     cloudSync.pinMonth(month)
                     _hydrationTick.value++
                 }
@@ -544,7 +546,7 @@ class HomeViewModel @Inject constructor(
                 // repo's own hydrationAttempted set caps the network churn either way.
                 if (!resident && month == YearMonth.from(_selectedDate.value).toString()) {
                     safeLaunch {
-                        runCatching { cloudSync.ensureMonthHydrated(month) }
+                        com.daybook.app.util.runCatchingCancellable { cloudSync.ensureMonthHydrated(month) }
                         if (cloudSync.isMonthResident(month)) _hydrationTick.value++
                     }
                 }

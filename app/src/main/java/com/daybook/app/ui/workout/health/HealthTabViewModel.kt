@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -180,7 +181,8 @@ class HealthTabViewModel @Inject constructor(
                 (pinnedMonthsHeld - months).forEach { cloudSync.unpinHealthTabMonth(it) }
                 pinnedMonthsHeld = months
                 months.forEach { month ->
-                    runCatching { cloudSync.ensureMonthHydrated(month) }
+                    com.daybook.app.util.runCatchingCancellable { cloudSync.ensureMonthHydrated(month) }
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     cloudSync.pinHealthTabMonth(month)
                 }
             }

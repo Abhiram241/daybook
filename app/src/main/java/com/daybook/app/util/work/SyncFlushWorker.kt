@@ -31,14 +31,19 @@ class SyncFlushWorker @AssistedInject constructor(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result = try {
-        if (cloudSync.flushPendingPush()) Result.success() else Result.retry()
+        if (cloudSync.flushPendingPush()) Result.success()
+        else if (retryOrGiveUp(runAttemptCount, MAX_RETRIES) == RetryDecision.GIVE_UP) Result.failure()
+        else Result.retry()
+    } catch (c: kotlinx.coroutines.CancellationException) {
+        throw c // let WorkManager see the stop; never convert it to Result.retry()
     } catch (t: Throwable) {
         Log.e(TAG, "sync flush failed", t)
-        Result.retry()
+        if (retryOrGiveUp(runAttemptCount, MAX_RETRIES) == RetryDecision.GIVE_UP) Result.failure() else Result.retry()
     }
 
     companion object {
         private const val TAG = "SyncFlushWorker"
+        private const val MAX_RETRIES = 5
         private const val UNIQUE_NAME = "daybook-sync-flush"
 
         fun enqueue(context: Context) {

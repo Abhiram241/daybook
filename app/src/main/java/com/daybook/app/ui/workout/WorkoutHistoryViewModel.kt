@@ -23,10 +23,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.launchIn
+import com.daybook.app.util.recordUnhandledException
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.stateIn
+import com.daybook.app.util.stateInSafe
 import kotlinx.coroutines.flow.update
 import java.time.LocalDate
 import javax.inject.Inject
@@ -64,7 +66,7 @@ class WorkoutHistoryViewModel @Inject constructor(
 
     private val rawSessions = repo.observeRecentSessions(HISTORY_LIMIT)
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList<WorkoutSession>())
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList<WorkoutSession>())
 
     /** Unfiltered count, for the screen header's "N workouts" subtitle — matches §2.5: the
      *  exercise filter narrows the visible rows, it doesn't change what "History" as a whole is. */
@@ -117,12 +119,12 @@ class WorkoutHistoryViewModel @Inject constructor(
             // Item 12 — one batched query per page, same "never a query per row" rule.
             runCatching { repo.photosForSessions(ids) }
                 .onSuccess { photos -> _photosBySession.update { it + photos.groupBy { p -> p.sessionId } } }
-        }.launchIn(viewModelScope)
+        }.catch { recordUnhandledException(it) }.launchIn(viewModelScope)
     }
 
     val weightUnit = appSettingsRepository.observeSettings()
         .map { parseWeightUnit(it.weightUnit) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WeightUnit.KG)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), WeightUnit.KG)
 
     // §2.4 fix — this used to be its own `stateIn(WhileSubscribed)` flow with zero collectors
     // (nothing ever subscribed to it, so `observeSettings()` was never actually collected and it
@@ -219,7 +221,7 @@ class WorkoutHistoryViewModel @Inject constructor(
             HistoryGroupingMode.MUSCLE -> bucketByMuscleGroup(muscleFiltered) { dominantMuscleGroup(it.muscleVolume) }
         }
     }.flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     // ------------------------------------------------------------------------------ actions
 

@@ -37,7 +37,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
+import com.daybook.app.util.stateInSafe
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -105,7 +105,7 @@ class DailyReportViewModel @Inject constructor(
     val profile: kotlinx.coroutines.flow.StateFlow<com.daybook.app.ui.components.ProfileUi> =
         appSettingsRepository.observeSettings()
             .map { com.daybook.app.ui.components.ProfileUi(it.userName.trim(), it.profilePhotoPath) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.daybook.app.ui.components.ProfileUi("", null))
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.daybook.app.ui.components.ProfileUi("", null))
 
     private val weekStartFlow = appSettingsRepository.observeSettings().map { it.weekStart }.distinctUntilChanged()
 
@@ -176,7 +176,7 @@ class DailyReportViewModel @Inject constructor(
             hiddenFromSummaryCount = hiddenSummary,
             hiddenFromChatCount = hiddenChat
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DailyReportUiState())
+    }.stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), DailyReportUiState())
 
     fun selectDate(date: LocalDate) {
         _selectedDate.value = date
@@ -420,6 +420,7 @@ class DailyReportViewModel @Inject constructor(
                 // built-in rules, then the user's own Chat instructions (aiChatMetaPrompt — NOT
                 // aiMetaPrompt, which is Summary-only), then the clamp note, then the data.
                 val systemMessage = buildChatSystemMessage(settings.aiChatMetaPrompt, clampNote, context)
+                invalidateChatReply() // a reply still in flight from a previous session must not land here
                 _chatMessages.value = listOf(AiChatMessage(AiChatRole.SYSTEM, systemMessage))
                 _chatDraft.value = ""
                 _chatError.value = null
@@ -439,7 +440,19 @@ class DailyReportViewModel @Inject constructor(
         }
     }
 
+    /** F-083 — generation counter + job so a reply that arrives after close/reopen is dropped. */
+    private var chatGen = 0
+    private var chatJob: kotlinx.coroutines.Job? = null
+
+    private fun invalidateChatReply() {
+        chatGen++
+        chatJob?.cancel()
+        chatJob = null
+        _chatSending.value = false
+    }
+
     fun closeChat() {
+        invalidateChatReply()
         _chatOpen.value = false
         savedStateHandle[KEY_CHAT_WAS_OPEN] = false
     }
@@ -475,20 +488,22 @@ class DailyReportViewModel @Inject constructor(
         val history = _chatMessages.value + AiChatMessage(AiChatRole.USER, draft)
         _chatMessages.value = history
         _chatDraft.value = ""
-        safeLaunch {
-            _chatSending.value = true
+        val gen = chatGen
+        _chatSending.value = true
+        chatJob = safeLaunch {
             _chatError.value = null
             try {
                 val result = withContext(Dispatchers.IO) {
                     AiProviderRegistry.forId(provider).chat(apiKey, model, history)
                 }
+                if (gen != chatGen) return@safeLaunch
                 when (result) {
                     is AiResult.Success ->
                         _chatMessages.value = _chatMessages.value + AiChatMessage(AiChatRole.ASSISTANT, result.text)
                     is AiResult.Failure -> _chatError.value = result.message
                 }
             } finally {
-                _chatSending.value = false
+                if (gen == chatGen) _chatSending.value = false
             }
         }
     }

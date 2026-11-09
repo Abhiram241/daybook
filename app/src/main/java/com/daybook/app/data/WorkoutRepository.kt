@@ -231,10 +231,27 @@ class WorkoutRepository @Inject constructor(
      *  Runs once per process, kicked off by [observeExerciseCatalog]'s first collection; safe to
      *  call any number of times since every step below is itself a no-op once already applied. */
     private suspend fun ensureExerciseCatalogRefreshed() {
-        if (!exerciseCatalogRefreshDone.compareAndSet(false, true)) return
-        runCatching { refreshExerciseCatalog() }
-            .onFailure { com.daybook.app.util.recordUnhandledException(it) }
+        if (exerciseCatalogRefreshDone.get()) return
+        // F-033: the work runs in [repoScope], so a cancelled caller (Activity destroyed, picker
+        // closed) only stops WAITING; it can no longer cancel the refresh half-way and leave the
+        // done-flag set. Concurrent callers share one job.
+        val job = synchronized(exerciseCatalogRefreshLock) {
+            catalogRefreshJob?.takeIf { it.isActive } ?: repoScope.launch {
+                try {
+                    refreshExerciseCatalog()
+                } catch (c: kotlinx.coroutines.CancellationException) {
+                    throw c // flag stays false: the next call retries
+                } catch (t: Throwable) {
+                    com.daybook.app.util.recordUnhandledException(t)
+                }
+                exerciseCatalogRefreshDone.set(true)
+            }.also { catalogRefreshJob = it }
+        }
+        job.join()
     }
+
+    private val exerciseCatalogRefreshLock = Any()
+    @Volatile private var catalogRefreshJob: kotlinx.coroutines.Job? = null
 
     private suspend fun refreshExerciseCatalog() {
         // 1) Renames — matched against the STATIC catalog's original name (never the possibly

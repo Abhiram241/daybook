@@ -91,7 +91,7 @@ class GoogleAiStudioProvider(
                     )
                 )
                 val request = buildGenerateRequest(model, apiKey, body)
-                client.newCall(request).execute().use { response ->
+                client.newCall(request).await().use { response ->
                     val text = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         return@withContext AiResult.Failure(friendlyHttpError(id, response.code, text))
@@ -105,6 +105,8 @@ class GoogleAiStudioProvider(
                         AiResult.Success(content)
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: IOException) {
                 Log.e(TAG, "network failure", e)
                 AiResult.Failure("Couldn't reach $id. Check your connection and try again.")
@@ -127,7 +129,7 @@ class GoogleAiStudioProvider(
         withContext(Dispatchers.IO) {
             try {
                 val request = buildListModelsRequest(apiKey)
-                client.newCall(request).execute().use { response ->
+                client.newCall(request).await().use { response ->
                     val text = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         return@withContext AiModelListResult.Failure(friendlyHttpError(id, response.code, text))
@@ -152,6 +154,8 @@ class GoogleAiStudioProvider(
                     if (models.isNotEmpty()) AiModelListResult.Success(models)
                     else AiModelListResult.Failure("$id didn't return any models for this key.")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: IOException) {
                 Log.e(TAG, "network failure listing models", e)
                 AiModelListResult.Failure("Couldn't reach $id. Check your connection and try again.")

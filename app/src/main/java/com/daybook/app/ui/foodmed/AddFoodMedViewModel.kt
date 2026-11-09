@@ -100,8 +100,9 @@ class AddFoodMedViewModel @Inject constructor(
     }
 
     fun saveItem(itemId: String? = null) {
+        if (_isLoading.value) return // double-tap guard (C4-07)
+        _isLoading.value = true
         safeLaunch {
-            _isLoading.value = true
             _errorMessage.value = null
             _successMessage.value = null
             try {
@@ -131,6 +132,8 @@ class AddFoodMedViewModel @Inject constructor(
                 occurrenceScheduler.syncTask(item.id)
                 _successMessage.value = if (itemId == null) "Reminder added" else "Reminder updated"
                 clearForm()
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
             } catch (e: Exception) {
                 _errorMessage.value = "Failed to save item: ${e.message}"
             } finally {
@@ -140,17 +143,19 @@ class AddFoodMedViewModel @Inject constructor(
     }
 
     fun deleteItem(itemId: String) {
+        if (_isLoading.value) return // double-tap guard (C4-07)
+        _isLoading.value = true
         safeLaunch {
-            _isLoading.value = true
             _errorMessage.value = null
             try {
                 val item = foodMedRepository.getTaskById(itemId)
                 item?.let { i ->
                     occurrenceScheduler.cancelTask(i.id)
-                    foodMedRepository.delete(i)
-                    foodMedRepository.database.aiExclusionDao().deleteForItem(i.id)
+                    foodMedRepository.deleteTaskCascade(i)
                     _successMessage.value = "Reminder deleted"
                 }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
             } catch (e: Exception) {
                 _errorMessage.value = "Failed to delete item: ${e.message}"
             } finally {

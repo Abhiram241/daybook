@@ -15,7 +15,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,8 +36,12 @@ import kotlinx.coroutines.delay
 @Composable
 fun BoxScope.UndoSnack(token: Int, text: String = "Undone") {
     var visible by remember { mutableStateOf(false) }
+    // C4-14 — a token already present on first composition (return from another screen, rotation)
+    // was replayed as a fresh toast; remember the last consumed one across recreation.
+    var consumed by rememberSaveable { mutableIntStateOf(token) }
     LaunchedEffect(token) {
-        if (token == 0) return@LaunchedEffect
+        if (!undoSnackShouldShow(token, consumed)) return@LaunchedEffect
+        consumed = token
         visible = true
         delay(2600)
         visible = false
@@ -59,3 +65,6 @@ fun BoxScope.UndoSnack(token: Int, text: String = "Undone") {
         }
     }
 }
+
+/** Pure show-decision for [UndoSnack]: only a token that differs from the last consumed one fires. */
+internal fun undoSnackShouldShow(token: Int, consumed: Int): Boolean = token != 0 && token != consumed

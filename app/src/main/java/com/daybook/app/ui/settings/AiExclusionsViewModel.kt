@@ -20,7 +20,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
+import com.daybook.app.util.stateInSafe
+import com.daybook.app.util.runCatchingCancellable
+import kotlinx.coroutines.flow.update
 
 private const val KIND_HABIT = "HABIT"
 private const val KIND_TASK = "TASK"
@@ -107,13 +109,13 @@ class AiExclusionsViewModel @Inject constructor(
             loadingEntries = expanded[3] as Boolean,
             errorMessage = error
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AiExclusionsUiState())
+    }.stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), AiExclusionsUiState())
 
     fun setQuery(q: String) { _query.value = q }
 
     fun toggleItem(item: AiExclusionItem, hide: Boolean) {
         safeLaunch {
-            runCatching {
+            runCatchingCancellable {
                 val kind = if (item.isHabit) KIND_HABIT else KIND_TASK
                 if (hide) {
                     database.aiExclusionDao().upsert(AiExclusion(scope.name, kind, item.id, System.currentTimeMillis()))
@@ -126,7 +128,7 @@ class AiExclusionsViewModel @Inject constructor(
 
     fun toggleEntry(entryId: String, isHabit: Boolean, hide: Boolean) {
         safeLaunch {
-            runCatching {
+            runCatchingCancellable {
                 val kind = if (isHabit) KIND_HABIT_ENTRY else KIND_TASK_ENTRY
                 if (hide) {
                     database.aiExclusionDao().upsert(AiExclusion(scope.name, kind, entryId, System.currentTimeMillis()))
@@ -142,8 +144,10 @@ class AiExclusionsViewModel @Inject constructor(
 
     /** §2.1 — tap to expand an item's entries (loads the first page); tap again to collapse. */
     fun toggleExpanded(item: AiExclusionItem) {
+        entriesJob?.cancel() // F-086: a page still loading for the old item must not append to the new one
         if (_expandedItemId.value == item.id) {
             _expandedItemId.value = null
+            _loadingEntries.value = false
             _expandedEntries.value = emptyList()
             return
         }
@@ -155,8 +159,12 @@ class AiExclusionsViewModel @Inject constructor(
 
     fun loadMoreEntries(item: AiExclusionItem) = loadEntryPage(item)
 
+    private var entriesJob: kotlinx.coroutines.Job? = null
+
     private fun loadEntryPage(item: AiExclusionItem) {
-        safeLaunch {
+        entriesJob?.cancel()
+        entriesJob = safeLaunch {
+            val self = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
             _loadingEntries.value = true
             try {
                 val offset = _expandedOffset.value
@@ -170,14 +178,17 @@ class AiExclusionsViewModel @Inject constructor(
                     database.foodMedOccurrenceDao().getTerminalPageForTask(item.id, PAGE_SIZE, offset)
                         .map { toEntry(it, hiddenEntryIds) }
                 }
-                _expandedEntries.value = _expandedEntries.value + page
+                if (_expandedItemId.value != item.id) return@safeLaunch
+                _expandedEntries.update { it + page }
                 _expandedOffset.value = offset + page.size
                 _expandedHasMore.value = page.size == PAGE_SIZE
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 com.daybook.app.util.recordUnhandledException(t)
                 _errorMessage.value = "Couldn't load entries."
             } finally {
-                _loadingEntries.value = false
+                if (entriesJob === self) _loadingEntries.value = false
             }
         }
     }
@@ -207,7 +218,7 @@ class AiExclusionsViewModel @Inject constructor(
 
     fun copyFromOtherScope() {
         safeLaunch {
-            runCatching {
+            runCatchingCancellable {
                 database.aiExclusionDao().copyScope(otherScope.name, scope.name, System.currentTimeMillis())
             }.onFailure { _errorMessage.value = "Couldn't copy — try again." }
         }

@@ -72,7 +72,7 @@ class AnthropicProvider(
                     .header("Content-Type", "application/json")
                     .post(body.toRequestBody(JSON_MEDIA_TYPE))
                     .build()
-                client.newCall(request).execute().use { response ->
+                client.newCall(request).await().use { response ->
                     val text = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         return@withContext AiResult.Failure(friendlyHttpError(id, response.code, text))
@@ -86,6 +86,8 @@ class AnthropicProvider(
                         AiResult.Success(content)
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: IOException) {
                 Log.e(TAG, "network failure", e)
                 AiResult.Failure("Couldn't reach $id. Check your connection and try again.")
@@ -103,7 +105,7 @@ class AnthropicProvider(
                     .header("x-api-key", apiKey)
                     .header("anthropic-version", "2023-06-01")
                     .build()
-                client.newCall(request).execute().use { response ->
+                client.newCall(request).await().use { response ->
                     val text = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         return@withContext AiModelListResult.Failure(friendlyHttpError(id, response.code, text))
@@ -123,6 +125,8 @@ class AnthropicProvider(
                     if (models.isEmpty()) AiModelListResult.Failure("$id didn't return any models for this key.")
                     else AiModelListResult.Success(models)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: IOException) {
                 Log.e(TAG, "network failure listing models", e)
                 AiModelListResult.Failure("Couldn't reach $id. Check your connection and try again.")

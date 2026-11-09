@@ -30,10 +30,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.launchIn
+import com.daybook.app.util.recordUnhandledException
+import com.daybook.app.util.runCatchingCancellable
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.stateIn
+import com.daybook.app.util.stateInSafe
 import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 
@@ -85,7 +88,7 @@ class WorkoutSessionViewModel @Inject constructor(
 
     val sessionPhotos: kotlinx.coroutines.flow.StateFlow<List<WorkoutSessionPhoto>> =
         repo.observePhotosForSession(sessionId)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** The capture-in-progress file's absolute path, in `SavedStateHandle` (not `remember`) —
      *  the stock camera is a separate activity and can kill this process while it's in the
@@ -125,7 +128,7 @@ class WorkoutSessionViewModel @Inject constructor(
      *  used. */
     val weightUnit = appSettingsRepository.observeSettings()
         .map { parseWeightUnit(it.weightUnit) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WeightUnit.KG)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), WeightUnit.KG)
 
     // P1: no `List<WorkoutSet>` of the VM's own — everything below is a read-through of Room.
     private val base = combine(
@@ -158,7 +161,7 @@ class WorkoutSessionViewModel @Inject constructor(
         }
         SessionUiState(session, blocks, sessionStats(sets))
     }.flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SessionUiState())
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), SessionUiState())
 
     init {
         // Refresh the derived per-exercise data (names, PREVIOUS, best) whenever the block set
@@ -177,7 +180,7 @@ class WorkoutSessionViewModel @Inject constructor(
                 }
                 _derived.update { it + computed }
             }
-        }.launchIn(viewModelScope)
+        }.catch { recordUnhandledException(it) }.launchIn(viewModelScope)
     }
 
     // ------------------------------------------------------------------------ ticker (§3.7.2)
@@ -223,7 +226,7 @@ class WorkoutSessionViewModel @Inject constructor(
                     }
                 }
             }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
+        }.stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
 
     // ------------------------------------------------------------------------ rest timer (§3.7.2)
     // §2.9/§3 fix — `restEndsAt` used to also be exposed publicly, but nothing ever collected it
@@ -275,7 +278,7 @@ class WorkoutSessionViewModel @Inject constructor(
                 }
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    }.stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     init {
         // Item 4 (plan open question 6, taken per its own recommendation) — restore the on-screen
@@ -350,15 +353,15 @@ class WorkoutSessionViewModel @Inject constructor(
         for (id in exerciseIds) repo.addExerciseToSession(sessionId, id)
     }
     fun removeExercise(blockId: String) = safeLaunch {
-        runCatching { repo.removeExerciseFromSession(blockId) }
+        runCatchingCancellable { repo.removeExerciseFromSession(blockId) }
             .onFailure { _errorMessage.value = "Couldn't remove that exercise."; _errorToken.value++ }
     }
     fun setExerciseNotes(blockId: String, notes: String) = safeLaunch {
-        runCatching { repo.setExerciseNotes(blockId, notes) }
+        runCatchingCancellable { repo.setExerciseNotes(blockId, notes) }
             .onFailure { _errorMessage.value = "Couldn't save those notes."; _errorToken.value++ }
     }
     fun setExerciseRest(blockId: String, restSeconds: Int?) = safeLaunch {
-        runCatching { repo.setExerciseRest(blockId, restSeconds) }
+        runCatchingCancellable { repo.setExerciseRest(blockId, restSeconds) }
             .onFailure { _errorMessage.value = "Couldn't update the rest timer."; _errorToken.value++ }
     }
 
@@ -380,14 +383,14 @@ class WorkoutSessionViewModel @Inject constructor(
 
     fun addSet(blockId: String, exerciseId: String) = safeLaunch {
         val previous = state.value.blocks.firstOrNull { it.block.id == blockId }?.previous ?: emptyMap()
-        runCatching { repo.addSet(blockId, sessionId, exerciseId, previous) }
+        runCatchingCancellable { repo.addSet(blockId, sessionId, exerciseId, previous) }
             .onFailure { _errorMessage.value = "Couldn't add that set."; _errorToken.value++ }
     }
 
     /** §2.9 — wires up the previously-dead `WorkoutRepository.reorderExercises`: the session
      *  screen's per-block up/down move buttons pass the whole block list, reordered. */
     fun reorderExercises(orderedBlockIds: List<String>) = safeLaunch {
-        runCatching { repo.reorderExercises(orderedBlockIds) }
+        runCatchingCancellable { repo.reorderExercises(orderedBlockIds) }
             .onFailure { _errorMessage.value = "Couldn't reorder exercises."; _errorToken.value++ }
     }
 
@@ -404,11 +407,11 @@ class WorkoutSessionViewModel @Inject constructor(
     // `onToggleComplete`'s un-complete branch already applies. A no-op when no rest is running.
     fun deleteSet(id: String) = safeLaunch {
         cancelRest()
-        runCatching { repo.deleteSet(id) }
+        runCatchingCancellable { repo.deleteSet(id) }
             .onFailure { _errorMessage.value = "Couldn't delete that set."; _errorToken.value++ }
     }
     fun toggleSetComplete(id: String) = safeLaunch {
-        runCatching { repo.toggleSetComplete(id) }
+        runCatchingCancellable { repo.toggleSetComplete(id) }
             .onFailure { _errorMessage.value = "Couldn't update that set."; _errorToken.value++ }
     }
 
@@ -436,7 +439,7 @@ class WorkoutSessionViewModel @Inject constructor(
     fun discard() = safeLaunch {
         // Item 4 — same reasoning as `finish()`.
         cancelRest()
-        runCatching { repo.discardSession(sessionId) }
+        runCatchingCancellable { repo.discardSession(sessionId) }
             .onFailure { _errorMessage.value = "Couldn't discard that workout."; _errorToken.value++; return@safeLaunch }
         _finished.value = true
     }

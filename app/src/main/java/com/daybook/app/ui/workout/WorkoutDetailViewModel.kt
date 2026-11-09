@@ -24,10 +24,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.launchIn
+import com.daybook.app.util.recordUnhandledException
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.stateIn
+import com.daybook.app.util.stateInSafe
 import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 
@@ -44,7 +46,7 @@ class WorkoutDetailViewModel @Inject constructor(
      *  weight display in the app. */
     val weightUnit = appSettingsRepository.observeSettings()
         .map { parseWeightUnit(it.weightUnit) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WeightUnit.KG)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), WeightUnit.KG)
 
     // §3 fix — a missing `sessionId` used to default to "" (a permanently blank detail screen with
     // no signal anything was wrong) instead of failing loudly like `WorkoutSessionViewModel` does.
@@ -88,12 +90,12 @@ class WorkoutDetailViewModel @Inject constructor(
             }
         }
         .flowOn(Dispatchers.IO)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val state = combine(base, _exerciseInfo, _muscleVolume, photos) { (session, exercises, sets), info, volume, photoList ->
         DetailState(session, exercises, sets, sessionStats(sets), info, volume, photoList)
     }.flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailState())
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), DetailState())
 
     init {
         base.onEach { (_, exercises, _) ->
@@ -102,7 +104,7 @@ class WorkoutDetailViewModel @Inject constructor(
                 val resolved = ids.mapNotNull { id -> repo.resolveExercise(id)?.let { id to it } }.toMap()
                 _exerciseInfo.update { it + resolved }
             }
-        }.launchIn(viewModelScope)
+        }.catch { recordUnhandledException(it) }.launchIn(viewModelScope)
 
         // Reruns on every session/set change (a set edited after the fact shifts volume), reusing
         // History's own batched query with a single-element id list rather than adding a
@@ -110,7 +112,7 @@ class WorkoutDetailViewModel @Inject constructor(
         base.onEach { (_, _, sets) ->
             _muscleVolume.value = if (sets.isEmpty()) emptyList()
                 else repo.muscleGroupVolumeForSessions(listOf(sessionId))[sessionId].orEmpty()
-        }.launchIn(viewModelScope)
+        }.catch { recordUnhandledException(it) }.launchIn(viewModelScope)
     }
 
     // [owner feedback, 2026-09-20] — the Exercises list below has no filter at all; mirrors

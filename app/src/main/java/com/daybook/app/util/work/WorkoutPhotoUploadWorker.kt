@@ -37,15 +37,19 @@ class WorkoutPhotoUploadWorker @AssistedInject constructor(
         // Retrying every ~30s while signed out achieved nothing and never stopped.
         when (photoCloudSync.uploadPending()) {
             UploadPendingOutcome.NoAccount, UploadPendingOutcome.AllUploaded -> Result.success()
-            UploadPendingOutcome.PartialFailure -> Result.retry()
+            UploadPendingOutcome.PartialFailure ->
+                if (retryOrGiveUp(runAttemptCount, MAX_RETRIES) == RetryDecision.GIVE_UP) Result.failure() else Result.retry()
         }
+    } catch (c: kotlinx.coroutines.CancellationException) {
+        throw c // let WorkManager see the stop; never convert it to Result.retry()
     } catch (t: Throwable) {
         Log.e(TAG, "workout photo upload failed", t)
-        Result.retry()
+        if (retryOrGiveUp(runAttemptCount, MAX_RETRIES) == RetryDecision.GIVE_UP) Result.failure() else Result.retry()
     }
 
     companion object {
         private const val TAG = "WorkoutPhotoUploadWorker"
+        private const val MAX_RETRIES = 8
         private const val UNIQUE_NAME = "daybook-workout-photo-upload"
 
         fun enqueue(context: Context) {

@@ -92,7 +92,7 @@ class OpenAiCompatibleProvider(
                     .header("Content-Type", "application/json")
                     .post(body.toRequestBody(JSON_MEDIA_TYPE))
                     .build()
-                client.newCall(request).execute().use { response ->
+                client.newCall(request).await().use { response ->
                     val text = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         return@withContext AiResult.Failure(friendlyHttpError(id, response.code, text))
@@ -106,6 +106,8 @@ class OpenAiCompatibleProvider(
                         AiResult.Success(content)
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: IOException) {
                 Log.e(TAG, "$id: network failure", e)
                 AiResult.Failure("Couldn't reach $id. Check your connection and try again.")
@@ -122,7 +124,7 @@ class OpenAiCompatibleProvider(
                     .url("${baseUrl.trimEnd('/')}/models")
                     .header("Authorization", "Bearer $apiKey")
                     .build()
-                client.newCall(request).execute().use { response ->
+                client.newCall(request).await().use { response ->
                     val text = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         return@withContext AiModelListResult.Failure(friendlyHttpError(id, response.code, text))
@@ -149,6 +151,8 @@ class OpenAiCompatibleProvider(
                         }
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: IOException) {
                 Log.e(TAG, "$id: network failure listing models", e)
                 AiModelListResult.Failure("Couldn't reach $id. Check your connection and try again.")
@@ -173,6 +177,7 @@ class OpenAiCompatibleProvider(
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
+                .callTimeout(120, TimeUnit.SECONDS)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build()

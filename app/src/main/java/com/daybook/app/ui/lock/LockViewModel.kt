@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
+import com.daybook.app.util.stateInSafe
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -41,7 +41,7 @@ class LockViewModel @Inject constructor(
 
     val userName: StateFlow<String> =
         settingsRepository.observeSettings().map { it.userName }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+            .stateInSafe(viewModelScope, SharingStarted.Eagerly, "")
 
     val isEnabled: StateFlow<Boolean> = repo.isEnabled
     val isLocked: StateFlow<Boolean> = repo.isLocked

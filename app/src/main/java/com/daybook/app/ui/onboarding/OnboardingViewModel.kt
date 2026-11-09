@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.stateIn
+import com.daybook.app.util.stateInSafe
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -247,17 +247,17 @@ class OnboardingViewModel @Inject constructor(
     /** Drives the app-wide accent; re-emits whenever the setting changes. */
     val accentColor: StateFlow<AccentColor> = settingsRepository.observeSettings()
         .map { it.accentColor }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AccentColor.DEFAULT)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), AccentColor.DEFAULT)
 
     /** Drives the app-wide typeface; live even before onboarding completes (same shape as [accentColor]). */
     val fontChoice: StateFlow<FontChoice> = settingsRepository.observeSettings()
         .map { FontChoice.fromKeyOrDefault(it.fontChoice) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FontChoice.DEFAULT)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), FontChoice.DEFAULT)
 
     /** rec 4 — the app-wide reduce-motion preference, fed to [com.daybook.app.ui.theme.DaybookTheme]. */
     val reduceMotion: StateFlow<Boolean> = settingsRepository.observeSettings()
         .map { it.reduceMotion }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** Settings > Appearance > Feel — the app-wide "Vibration / Haptics" preference, fed to
      *  [com.daybook.app.ui.theme.DaybookTheme]. SharedPreferences-backed (see [HapticsPrefs]),
@@ -272,7 +272,7 @@ class OnboardingViewModel @Inject constructor(
     val themeMode: StateFlow<ThemeMode> = settingsRepository.observeSettings()
         .onEach { settingsRepository.syncThemeMirrors(it) }
         .map { ThemeMode.fromKeyOrDefault(it.themeMode) }
-        .stateIn(
+        .stateInSafe(
             viewModelScope,
             SharingStarted.Eagerly,
             ThemeMode.fromKeyOrDefault(settingsRepository.readThemeModeMirror())
@@ -285,7 +285,7 @@ class OnboardingViewModel @Inject constructor(
      */
     val darkStyle: StateFlow<DarkStyle> = settingsRepository.observeSettings()
         .map { DarkStyle.fromKeyOrDefault(it.darkStyle) }
-        .stateIn(
+        .stateInSafe(
             viewModelScope,
             SharingStarted.Eagerly,
             DarkStyle.fromKeyOrDefault(settingsRepository.readDarkStyleMirror())
@@ -293,7 +293,7 @@ class OnboardingViewModel @Inject constructor(
 
     val lightStyle: StateFlow<LightStyle> = settingsRepository.observeSettings()
         .map { LightStyle.fromKeyOrDefault(it.lightStyle) }
-        .stateIn(
+        .stateInSafe(
             viewModelScope,
             SharingStarted.Eagerly,
             LightStyle.fromKeyOrDefault(settingsRepository.readLightStyleMirror())
@@ -301,7 +301,7 @@ class OnboardingViewModel @Inject constructor(
 
     val cornerScale: StateFlow<Float> = settingsRepository.observeSettings()
         .map { clampCornerScale(it.cornerScale) }
-        .stateIn(
+        .stateInSafe(
             viewModelScope,
             SharingStarted.Eagerly,
             clampCornerScale(settingsRepository.readCornerScaleMirror())
@@ -310,12 +310,12 @@ class OnboardingViewModel @Inject constructor(
     /** rec 7 — the ordered CSV of visible bottom-nav route ids. */
     val navTabs: StateFlow<String> = settingsRepository.observeSettings()
         .map { it.navTabs }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "home,routines,foodmed")
+        .stateInSafe(viewModelScope, SharingStarted.Eagerly, "home,routines,foodmed")
 
     /** rec 7 — the route id the app opens on at cold start. */
     val defaultLandingTab: StateFlow<String> = settingsRepository.observeSettings()
         .map { it.defaultLandingTab }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "home")
+        .stateInSafe(viewModelScope, SharingStarted.Eagerly, "home")
 
     /**
      * D4 / LD9 — whether the account already has habit or intake data, so the closing
@@ -329,7 +329,7 @@ class OnboardingViewModel @Inject constructor(
             habitRepository.observeAllHabits(),
             foodMedRepository.observeAllTasks()
         ) { h, i -> hasExistingData(h.size, i.size) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     init {
         checkOnboardingStatus()

@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
+import com.daybook.app.util.stateInSafe
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -71,7 +71,7 @@ class FoodMedViewModel @Inject constructor(
     val profile: StateFlow<ProfileUi> =
         appSettingsRepository.observeSettings()
             .map { ProfileUi(it.userName.trim(), it.profilePhotoPath) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ProfileUi("", null))
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), ProfileUi("", null))
 
     // ---- Filter / sort state (top-right menu on the Intake screen) ----
     private val _typeFilter = MutableStateFlow<Set<TaskType>>(emptySet())   // empty = all types
@@ -96,17 +96,17 @@ class FoodMedViewModel @Inject constructor(
     val filterActive: StateFlow<Boolean> =
         combine(_typeFilter, _sort, _showArchived) { types, sort, archived ->
             types.isNotEmpty() || sort != IntakeSort.ADDED || archived
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+        }.stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** Hoisted once so the tasks query isn't re-run every time the filter changes (REV-19). */
     private val activeTasks: StateFlow<List<FoodMedTask>> =
         foodMedRepository.observeActiveTasks()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** All tasks incl. archived — only *used* when "Show archived" is on (the query is cheap and idle otherwise). */
     private val allTasks: StateFlow<List<FoodMedTask>> =
         foodMedRepository.observeAllTasks()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /**
      * task id -> next pending reminder millis, one grouped query instead of one per row.
@@ -121,7 +121,7 @@ class FoodMedViewModel @Inject constructor(
                     .map { rows -> rows.associate { it.taskId to it.nextMillis } }
             }
             .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     private data class Filter(val types: Set<TaskType>, val sort: IntakeSort, val archived: Boolean)
     private val filter =
@@ -139,7 +139,7 @@ class FoodMedViewModel @Inject constructor(
                 )
             }
             .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     /**
      * Reactive list — re-emits on any write to the tasks table or a filter/sort change. Filtering
@@ -176,7 +176,7 @@ class FoodMedViewModel @Inject constructor(
             }
         }
             .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun addItem(item: FoodMedTask) {
         safeLaunch {

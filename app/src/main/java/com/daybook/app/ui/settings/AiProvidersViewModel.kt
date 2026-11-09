@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.stateIn
+import com.daybook.app.util.stateInSafe
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
@@ -40,12 +40,12 @@ class AiProvidersViewModel @Inject constructor(
     fun acceptAiConsent() { privacyPrefs.aiConsentAccepted = true }
 
     val providerStates: StateFlow<Map<AiProviderId, AiProviderState>> =
-        keyStore.states.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+        keyStore.states.stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     /** H1 — true when [AiKeyStore] had to fall back to unencrypted storage, surfaced as a
      *  one-line warning banner instead of only ever reaching `Log.w`. */
     val isUsingFallbackStorage: StateFlow<Boolean> =
-        keyStore.isUsingFallbackStorage.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+        keyStore.isUsingFallbackStorage.stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     fun setApiKey(id: AiProviderId, apiKey: String?) {
         safeLaunch {
@@ -89,6 +89,7 @@ class AiProvidersViewModel @Inject constructor(
             _testingProvider.value = id
             _testResults.value = _testResults.value - id
             _modelLists.value = _modelLists.value - id
+            try {
             val provider = AiProviderRegistry.forId(id)
             val result = withContext(Dispatchers.IO) { provider.listModels(apiKey) }
             when (result) {
@@ -106,7 +107,10 @@ class AiProvidersViewModel @Inject constructor(
                         "${result.message} You can still type a model name manually below.")
                 }
             }
-            _testingProvider.value = null
+            } finally {
+                // F-085: reset also when the coroutine is cancelled (VM cleared) or throws.
+                _testingProvider.value = null
+            }
         }
     }
 

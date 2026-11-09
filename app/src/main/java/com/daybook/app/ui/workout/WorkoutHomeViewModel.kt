@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
+import com.daybook.app.util.stateInSafe
 import javax.inject.Inject
 
 @HiltViewModel
@@ -35,7 +35,7 @@ class WorkoutHomeViewModel @Inject constructor(
     /** §2.7 fix — the "This week · Volume" tile used to hardcode `parseWeightUnit("KG")`. */
     val weightUnit = appSettingsRepository.observeSettings()
         .map { parseWeightUnit(it.weightUnit) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WeightUnit.KG)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), WeightUnit.KG)
 
     // Item 2 (BEAST_MODE_ROUND_2026-09-16_PLAN.md) — the "some exercises are missing details"
     // popup's two inputs: how many exercises currently match the predicate, and whether the user
@@ -43,11 +43,11 @@ class WorkoutHomeViewModel @Inject constructor(
     // deliberately NOT here — it's screen-local `rememberSaveable` state (see `WorkoutHomeScreen`).
     val exercisesNeedingDetailsCount = repo.observeExercisesNeedingDetailsCount()
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     val exerciseDetailsPromptDismissed = appSettingsRepository.observeSettings()
         .map { it.exerciseDetailsPromptDismissed }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     private val appSettingsRepo = appSettingsRepository
     fun neverAskAboutExerciseDetailsAgain() = safeLaunch {
@@ -56,11 +56,11 @@ class WorkoutHomeViewModel @Inject constructor(
 
     val routines = repo.observeRoutineSummaries()
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList<RoutineSummary>())
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList<RoutineSummary>())
 
     val activeSession = repo.observeActiveSession()
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null as WorkoutSession?)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), null as WorkoutSession?)
 
     // Bug fix — the home card's "up for" label was a one-shot `remember` snapshot computed only
     // when the card first appeared (frozen while you sat on this screen), which read as a stuck
@@ -92,7 +92,7 @@ class WorkoutHomeViewModel @Inject constructor(
                     }
                 }
             }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
+        }.stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
 
     // BEAST_MODE_REDESIGN_PLAN.md §3.3 item 3 — the "This week" stat grid. Fixed Monday-start ISO
     // week (doesn't read `app_settings.week_start`, unlike the Habits week-strip — a deliberate

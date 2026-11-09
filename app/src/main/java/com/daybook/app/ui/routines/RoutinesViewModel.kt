@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
+import com.daybook.app.util.stateInSafe
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -80,7 +80,7 @@ class RoutinesViewModel @Inject constructor(
     val profile: StateFlow<ProfileUi> =
         appSettingsRepository.observeSettings()
             .map { ProfileUi(it.userName.trim(), it.profilePhotoPath) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ProfileUi("", null))
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), ProfileUi("", null))
 
     /**
      * habit id -> next pending reminder millis, one grouped query instead of one per row (Section 9.1).
@@ -97,7 +97,7 @@ class RoutinesViewModel @Inject constructor(
                     .map { rows -> rows.associate { it.habitId to it.nextMillis } }
             }
             .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     // ---- Filter / sort state (top-right sheet on the Habits screen, §B) — mirrors FoodMedViewModel ----
     private val _sort = MutableStateFlow(HabitSort.ADDED)
@@ -124,24 +124,24 @@ class RoutinesViewModel @Inject constructor(
         combine(_sort, _showArchived, _typeFilter) { sort, archived, types ->
             sort != HabitSort.ADDED || archived || types.isNotEmpty()
         }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** v0.5.5: a minute tick so an Ongoing habit's running day-count rolls over at local midnight
      *  while the screen stays open (mirrors [nextMillisByHabit]'s ticker). */
     private val nowTick: StateFlow<Long> =
         minuteTicker()
             .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), System.currentTimeMillis())
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), System.currentTimeMillis())
 
     /** Hoisted once so the query isn't re-run on every filter change (REV-19). */
     private val activeHabits: StateFlow<List<Habit>> =
         habitRepository.observeActiveHabits()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** All habits incl. archived — only *used* when "Show archived" is on (cheap and idle otherwise). */
     private val allHabits: StateFlow<List<Habit>> =
         habitRepository.observeAllHabits()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Individual/Batch counts for the filter sheet, over whatever the archived toggle shows. */
     val typeCounts: StateFlow<Map<String, Int>> =
@@ -150,7 +150,7 @@ class RoutinesViewModel @Inject constructor(
             HabitType.entries.associate { t -> t.name to src.count { it.type == t } }
         }
             .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     private data class Filter(val sort: HabitSort, val archived: Boolean, val types: Set<HabitType>)
 
@@ -193,7 +193,7 @@ class RoutinesViewModel @Inject constructor(
             }
         }
             .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+            .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun setSort(newSort: HabitSort) {
         _sort.value = newSort

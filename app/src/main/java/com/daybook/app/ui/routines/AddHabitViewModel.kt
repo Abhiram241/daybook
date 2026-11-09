@@ -94,8 +94,9 @@ class AddHabitViewModel @Inject constructor(
     }
 
     fun saveHabit(habitId: String? = null) {
+        if (_isLoading.value) return // double-tap guard (C4-07)
+        _isLoading.value = true
         safeLaunch {
-            _isLoading.value = true
             _errorMessage.value = null
             _successMessage.value = null
             try {
@@ -139,6 +140,8 @@ class AddHabitViewModel @Inject constructor(
                 occurrenceScheduler.syncHabit(habit.id)
                 _successMessage.value = if (habitId == null) "Habit added successfully" else "Habit updated successfully"
                 clearForm()
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
             } catch (e: Exception) {
                 _errorMessage.value = "Failed to save habit: ${e.message}"
             } finally {
@@ -148,17 +151,19 @@ class AddHabitViewModel @Inject constructor(
     }
 
     fun deleteHabit(habitId: String) {
+        if (_isLoading.value) return // double-tap guard (C4-07)
+        _isLoading.value = true
         safeLaunch {
-            _isLoading.value = true
             _errorMessage.value = null
             try {
                 val habit = habitRepository.getHabitById(habitId)
                 habit?.let { h ->
                     occurrenceScheduler.cancelHabit(h.id)
-                    habitRepository.delete(h)
-                    habitRepository.database.aiExclusionDao().deleteForItem(h.id)
+                    habitRepository.deleteHabitCascade(h)
                     _successMessage.value = "Habit deleted successfully"
                 }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
             } catch (e: Exception) {
                 _errorMessage.value = "Failed to delete habit: ${e.message}"
             } finally {
