@@ -42,7 +42,7 @@ object DateTimeUtils {
         ((date.dayOfWeek.value - firstDayOfWeek(weekStart).value) + 7) % 7
 
     fun timesToJson(times: List<LocalTime>): String {
-        return times.joinToString(",") { it.format(timeFormatter) }
+        return times.distinct().joinToString(",") { it.format(timeFormatter) }
     }
 
     fun jsonToTimes(jsonString: String): List<LocalTime> {
@@ -55,7 +55,7 @@ object DateTimeUtils {
         // per-element, exactly like jsonToDays already does.
         return jsonString.split(",").filter { it.isNotBlank() }.mapNotNull {
             runCatching { LocalTime.parse(it.trim(), timeFormatter) }.getOrNull()
-        }
+        }.distinct() // duplicate times would yield duplicate LazyColumn keys (crash) on Home
     }
 
     fun daysToJson(days: List<com.daybook.app.data.model.DayOfWeek>): String {

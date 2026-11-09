@@ -42,7 +42,7 @@ class SyncStateStore @Inject constructor(@ApplicationContext private val ctx: Co
 
     /** Random UUID, generated once, stable for the install. */
     val deviceId: String
-        get() = prefs.getString(KEY_DEVICE_ID, null) ?: UUID.randomUUID().toString().also {
+        @Synchronized get() = prefs.getString(KEY_DEVICE_ID, null) ?: UUID.randomUUID().toString().also {
             prefs.edit().putString(KEY_DEVICE_ID, it).apply()
         }
 

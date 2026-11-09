@@ -88,7 +88,7 @@ fun FoodMedScreen(
                     )
                 }
             } else {
-                itemsIndexed(items, key = { _, it -> it.id }) { index, item ->
+                itemsIndexed(items, key = { _, it -> it.id }, contentType = { _, _ -> "row" }) { index, item ->
                     FoodMedCard(
                         item = item,
                         tint = CardTints.resolve(

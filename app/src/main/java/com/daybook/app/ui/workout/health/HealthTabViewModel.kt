@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
@@ -177,7 +178,7 @@ class HealthTabViewModel @Inject constructor(
         // `unpinHealthTabMonth`, an isolated set only this ViewModel writes to (mirrors how
         // `exportRangePins` is already isolated from `pinnedMonths`, per that field's own KDoc).
         safeLaunch {
-            neededMonths.distinctUntilChanged().collect { months ->
+            neededMonths.distinctUntilChanged().collectLatest { months ->
                 (pinnedMonthsHeld - months).forEach { cloudSync.unpinHealthTabMonth(it) }
                 pinnedMonthsHeld = months
                 months.forEach { month ->

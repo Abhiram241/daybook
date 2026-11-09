@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
@@ -296,7 +297,7 @@ class HomeViewModel @Inject constructor(
             _selectedDate
                 .map { YearMonth.from(it).toString() }
                 .distinctUntilChanged()
-                .collect { month ->
+                .collectLatest { month ->
                     // v0.5.3 Phase 1 (S3): pin the month being viewed so a background push/worker
                     // never evicts it out from under the user; unpin the one just left.
                     pinnedMonth?.let { if (it != month) cloudSync.unpinMonth(it) }

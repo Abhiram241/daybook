@@ -117,6 +117,11 @@ fun WeekStrip(
     // Sync 2 (week pager): the pager settled on a new week — carry the selection to the same
     // weekday. Reads settledPage off the drag frames; scoped to the WEEK pager only.
     val currentSelected by rememberUpdatedState(selectedDate)
+    // Keep the collector's date mapping in step with the (possibly rolled-over) values the pager is
+    // rendered from; the effect itself is keyed only on pagerState/expanded.
+    val currentToday by rememberUpdatedState(today)
+    val currentWeekStart by rememberUpdatedState(weekStart)
+    val currentTodayWeekStart by rememberUpdatedState(todayWeekStart)
     LaunchedEffect(pagerState, expanded) {
         // While the month grid is showing the week pager is unmounted; any settle it reports comes
         // from stale state, not a user swipe. Ignore settles entirely until the week view is back.
@@ -134,12 +139,12 @@ fun WeekStrip(
                 val sel = currentSelected
                 // Carry the same *offset within the week*, not the same weekday number, so a
                 // non-Monday week-start keeps the selection column stable.
-                val newDate = weekStartForPage(page)
-                    .plusDays(DateTimeUtils.indexInWeek(sel, weekStart).toLong())
+                val newDate = currentTodayWeekStart.plusWeeks((page - WEEK_ANCHOR).toLong())
+                    .plusDays(DateTimeUtils.indexInWeek(sel, currentWeekStart).toLong())
                 // Same rule DayCell enforces on direct taps (`if (!isFuture) onClick()`): the
                 // programmatic settle path must never carry the selection onto a day that hasn't
                 // happened yet.
-                if (newDate != sel && !newDate.isAfter(today)) onSelect(newDate)
+                if (newDate != sel && !newDate.isAfter(currentToday)) onSelect(newDate)
             }
     }
 

@@ -37,12 +37,21 @@ object FirebaseModule {
 
     @Provides
     @Singleton
-    fun provideFirestore(): FirebaseFirestore = Firebase.firestore.apply {
+    fun provideFirestore(@ApplicationContext ctx: Context): FirebaseFirestore = Firebase.firestore.apply {
         // Offline persistence is on by default on Android; set it explicitly so a future SDK
         // default flip can't silently break offline launch (R9).
         firestoreSettings = FirebaseFirestoreSettings.Builder()
             .setLocalCacheSettings(PersistentCacheSettings.newBuilder().build())
             .build()
+        // F-068: the sign-out wipe flags a pending cache clear; clearPersistence() only works
+        // before the client's first use, which is right here. Delete the flag only on success.
+        runCatching {
+            val flag = java.io.File(ctx.noBackupFilesDir, FIRESTORE_CLEAR_FLAG_FILE)
+            if (shouldClearFirestorePersistence(flag.exists())) {
+                clearPersistence()
+                    .addOnSuccessListener { if (shouldDeleteClearFlag(true)) runCatching { flag.delete() } }
+            }
+        }
     }
 
     @Provides

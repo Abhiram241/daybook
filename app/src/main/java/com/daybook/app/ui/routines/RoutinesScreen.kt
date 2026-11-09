@@ -93,7 +93,7 @@ fun RoutinesScreen(
                     )
                 }
             } else {
-                itemsIndexed(habits, key = { _, it -> it.id }) { index, habit ->
+                itemsIndexed(habits, key = { _, it -> it.id }, contentType = { _, _ -> "row" }) { index, habit ->
                     HabitCard(
                         habit = habit,
                         tint = CardTints.resolve(

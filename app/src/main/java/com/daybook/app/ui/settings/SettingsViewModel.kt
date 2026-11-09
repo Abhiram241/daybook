@@ -27,6 +27,9 @@ import com.daybook.app.util.notification.NotificationUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.daybook.app.util.BACKUP_IMPORT_MAX_BYTES
+import com.daybook.app.util.isOverImportCap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -358,9 +361,11 @@ class SettingsViewModel @Inject constructor(
                 // B5a (§7.5.1) — this existing button is now explicitly the Daybook file (no
                 // workout/health bytes); the new "Export Beast Mode data" button below shares this
                 // same hydrate step and range.
-                val backup = exportImportRepository.exportDaybookRange(lo, hi)
-                val json = jsonUtils.encode(backup)
-                val location = storageUtils.saveExport(json, backup.meta.rangeStart, backup.meta.rangeEnd)
+                val (backup, location) = withContext(Dispatchers.IO) {
+                    val backup = exportImportRepository.exportDaybookRange(lo, hi)
+                    val json = jsonUtils.encode(backup)
+                    backup to storageUtils.saveExport(json, backup.meta.rangeStart, backup.meta.rangeEnd)
+                }
                 _exportResult.value =
                     "Exported ${backup.days.size} days ($lo – $hi) to $location"
             } catch (t: Throwable) {
@@ -397,9 +402,11 @@ class SettingsViewModel @Inject constructor(
                     }
                     HydrateResult.NoAccount, HydrateResult.Ok -> { /* proceed to the file write */ }
                 }
-                val backup = exportImportRepository.exportBeastModeRange(lo, hi)
-                val json = jsonUtils.encode(backup)
-                val location = storageUtils.saveExport(json, backup.meta.rangeStart, backup.meta.rangeEnd, beastMode = true)
+                val (backup, location) = withContext(Dispatchers.IO) {
+                    val backup = exportImportRepository.exportBeastModeRange(lo, hi)
+                    val json = jsonUtils.encode(backup)
+                    backup to storageUtils.saveExport(json, backup.meta.rangeStart, backup.meta.rangeEnd, beastMode = true)
+                }
                 _exportResult.value =
                     "Exported ${backup.days.size} days ($lo – $hi) to $location"
             } catch (t: Throwable) {
@@ -424,8 +431,10 @@ class SettingsViewModel @Inject constructor(
                         onNoFile()
                         return@safeLaunch
                     }
-                    val json = exportImportRepository.exportAllData()
-                    val uri = storageUtils.writeShareFile(json)
+                    // Heavy JSON build + file write: off Main (onShare starts an activity, stays on Main).
+                    val uri = withContext(Dispatchers.IO) {
+                        storageUtils.writeShareFile(exportImportRepository.exportAllData())
+                    }
                     onShare(uri)
                 } finally {
                     cloudSync.endRangeExport()
@@ -443,22 +452,22 @@ class SettingsViewModel @Inject constructor(
             _isImporting.value = true
             _importResult.value = null
             try {
-                // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 13 (C-14, Medium): a legitimate multi-year
-                // backup is well under 1MB (the Firestore 1MiB-per-month-doc bound cited elsewhere
-                // in the audit puts a hard ceiling on what a real export can contain) — refuse
-                // anything over 10MB before ever reading it, rather than risking an uncatchable OOM
-                // trying to load a huge file into a single String.
-                val size = storageUtils.fileSizeBytes(uri)
-                if (size != null && size > MAX_IMPORT_BYTES) {
-                    _importResult.value = "That file is too large to be a Daybook backup"
+                // F-036: a backup with photos can be tens of MB, so the cap is 48 MiB, and the read
+                // itself is bounded (readTextCapped) so a provider that reports no size cannot
+                // bypass it. Disk read + JSON decode run off Main; Room hops itself.
+                val size = withContext(Dispatchers.IO) { storageUtils.fileSizeBytes(uri) }
+                if (isOverImportCap(size)) {
+                    _importResult.value = "That file is larger than 48 MB, too large to be a Daybook backup"
                     return@safeLaunch
                 }
-                val json = storageUtils.readText(uri)
+                val json = withContext(Dispatchers.IO) {
+                    storageUtils.readTextCapped(uri, BACKUP_IMPORT_MAX_BYTES.toInt())
+                }
                 if (json.isNullOrBlank()) {
-                    _importResult.value = "Could not read the selected file"
+                    _importResult.value = "Could not read the selected file, or it is larger than 48 MB"
                     return@safeLaunch
                 }
-                val result = exportImportRepository.importAllData(json)
+                val result = withContext(Dispatchers.Default) { exportImportRepository.importAllData(json) }
                 _importResult.value = if (result.success) {
                     // v0.5.3 Phase 6 (S5): pin the sync bookkeeping to exactly the months this file
                     // covered, so the next push's changedMonths diff can't phantom-delete a cloud
@@ -494,17 +503,22 @@ class SettingsViewModel @Inject constructor(
             _importResult.value = null
             _newHevyExerciseIds.value = emptyList()
             try {
-                val size = storageUtils.fileSizeBytes(uri)
+                val size = withContext(Dispatchers.IO) { storageUtils.fileSizeBytes(uri) }
                 if (size != null && size > MAX_IMPORT_BYTES) {
                     _importResult.value = "Couldn't import: that file is too large (the limit is 10 MB)."
                     return@safeLaunch
                 }
-                val text = storageUtils.readText(uri)
+                // Bounded read: a provider that reports no size still cannot exceed the cap.
+                val text = withContext(Dispatchers.IO) {
+                    storageUtils.readTextCapped(uri, MAX_IMPORT_BYTES.toInt())
+                }
                 if (text == null) {
                     _importResult.value = "Couldn't read the file. Try picking it again."
                     return@safeLaunch
                 }
-                val outcome = workoutRepository.importHevyCsv(text, (size ?: text.toByteArray(Charsets.UTF_8).size.toLong()).toInt())
+                val outcome = withContext(Dispatchers.Default) {
+                    workoutRepository.importHevyCsv(text, (size ?: text.toByteArray(Charsets.UTF_8).size.toLong()).toInt())
+                }
                 _importResult.value = when (outcome) {
                     is HevyImportOutcome.Success -> outcome.message
                     is HevyImportOutcome.Failure -> outcome.message
@@ -523,7 +537,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     private companion object {
-        /** LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 13 (C-14). */
+        /** Hevy CSV cap (text only; HevyImporter enforces the same 10 MB). */
         const val MAX_IMPORT_BYTES = 10L * 1024 * 1024
     }
 }

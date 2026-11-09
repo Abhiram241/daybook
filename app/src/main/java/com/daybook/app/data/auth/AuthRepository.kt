@@ -134,6 +134,8 @@ class AuthRepository @Inject constructor(
             auth.signInWithCredential(cred).awaitCompat()
             refreshState()
             AuthOutcome.Success
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
         } catch (t: Throwable) {
             AuthOutcome.Error(mapAuthError(t))
         }
@@ -152,6 +154,8 @@ class AuthRepository @Inject constructor(
             val user = auth.currentUser ?: return AuthOutcome.Error("You're signed out — sign in again.")
             user.reauthenticate(GoogleAuthProvider.getCredential(idToken, null)).awaitCompat()
             AuthOutcome.Success
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
         } catch (t: Throwable) {
             AuthOutcome.Error(mapAuthError(t))
         }
@@ -205,10 +209,14 @@ class AuthRepository @Inject constructor(
             return@withContext TokenResult.Ok(
                 extractIdToken(credentialManager.getCredential(activityContext, filtered))
             )
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
         } catch (e: NoCredentialException) {
             Log.i(TAG, "no authorized Google account — falling back to the full chooser")
         } catch (e: GetCredentialException) {
             return@withContext TokenResult.Failed(mapAuthError(e))
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
         } catch (t: Throwable) {
             return@withContext TokenResult.Failed(mapAuthError(t))
         }
@@ -218,6 +226,8 @@ class AuthRepository @Inject constructor(
             .build()
         try {
             TokenResult.Ok(extractIdToken(credentialManager.getCredential(activityContext, full)))
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            throw c
         } catch (t: Throwable) {
             TokenResult.Failed(mapAuthError(t))
         }

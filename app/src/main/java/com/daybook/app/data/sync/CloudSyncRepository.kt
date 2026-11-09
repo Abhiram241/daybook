@@ -136,6 +136,7 @@ class CloudSyncRepository @Inject constructor(
     private val healthSyncStateStore: com.daybook.app.data.health.HealthSyncStateStore,
     // Audit finding #17: deleteRemoteDoc (account deletion) never cleaned up Storage photos.
     private val workoutPhotoCloudSync: com.daybook.app.data.WorkoutPhotoCloudSync,
+    private val storageUtils: com.daybook.app.util.StorageUtils,
     @ApplicationContext private val context: Context
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -411,19 +412,12 @@ class CloudSyncRepository @Inject constructor(
             settingsRepository.setHydrationTaskId(null)
         }.onFailure { Log.w(TAG, "wipeAllLocalData: AI/hydration settings reset failed", it) }
         // F-068: shared export files hold the previous account's data; remove them.
-        purgeExportsCacheLocal()
+        storageUtils.purgeExportsCache()
         // F-068: Firestore's on-disk cache holds the previous account's docs. It can only be cleared
         // while the client is not started, so flag it for the next cold start (see handoff) and try now.
         runCatching { java.io.File(context.noBackupFilesDir, FIRESTORE_CLEAR_FLAG).writeText("1") }
         runCatching { firestore.clearPersistence() }   // no-op (fails) while running; best effort
         Log.i(TAG, "wipeAllLocalData: all local data cleared, alarms cancelled, sync state reset")
-    }
-
-    /** F-067b/F-068 stand-in for StorageUtils.purgeExportsCache (security plan owns that file). */
-    private fun purgeExportsCacheLocal() {
-        runCatching {
-            java.io.File(context.cacheDir, "exports").listFiles()?.forEach { it.delete() }
-        }
     }
 
     /** SY-16: restorable JSON of the unsynced state, in no_backup, before a sign-out wipe discards it. */
@@ -1493,7 +1487,8 @@ class CloudSyncRepository @Inject constructor(
         if (conflictPaused) { _status.value = SyncStatus.Paused; return }   // v0.5.3 Phase 3
         if (month in syncState.hydratedMonths) return
         if (!hydrationAttempted.add(month)) return
-        runCatching {
+        try {
+        com.daybook.app.util.runCatchingCancellable {
             // v0.5.3 Phase 1 (S8b): SERVER-only. A null result means the server was UNREACHABLE,
             // not that the month is empty. Marking an unreachable month hydrated would let
             // isMonthResident() return true and a §9 backfill write a one-day payload over the
@@ -1546,6 +1541,12 @@ class CloudSyncRepository @Inject constructor(
             Log.w(TAG, "ensureMonthHydrated($month) failed", it)
             // Allow a retry on the next navigation into this month.
             hydrationAttempted.remove(month)
+        }
+        } catch (c: kotlinx.coroutines.CancellationException) {
+            // Cancelled mid-fetch (collectLatest in the month collectors): free the slot so the
+            // next navigation retries, then propagate.
+            hydrationAttempted.remove(month)
+            throw c
         }
     }
 

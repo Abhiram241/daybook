@@ -191,7 +191,7 @@ fun WorkoutHistoryScreen(
                     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = contentPadding) {
                         sections.forEach { (label, rows) ->
                             item { SectionHeader(label) }
-                            items(rows, key = { it.session.id }) { row ->
+                            items(rows, key = { it.session.id }, contentType = { "session" }) { row ->
                                 SessionRow(
                                     row = row,
                                     weightUnit = weightUnit,
