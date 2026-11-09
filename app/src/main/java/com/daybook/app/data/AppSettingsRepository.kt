@@ -4,11 +4,9 @@ import android.content.Context
 import com.daybook.app.data.local.AppDatabase
 import com.daybook.app.data.model.AppSettings
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.transformLatest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -195,14 +193,7 @@ class AppSettingsRepository @Inject constructor(
      * (virtual-time testable through [nowProvider]).
      */
     fun cooldownUntilActive(nowProvider: () -> Long = System::currentTimeMillis): Flow<Long> =
-        observeSettings().map { it.cooldownUntilEpoch }.distinctUntilChanged().transformLatest { until ->
-            val remaining = until - nowProvider()
-            if (until > 0L && remaining > 0L) {
-                emit(until)
-                delay(remaining)
-            }
-            emit(0L)
-        }.distinctUntilChanged()
+        activeUntilFlow(observeSettings().map { it.cooldownUntilEpoch }, nowProvider)
 
     /** Reactive settings stream — re-emits whenever the single settings row changes. */
     fun observeSettings(): Flow<AppSettings> =

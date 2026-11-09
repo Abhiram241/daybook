@@ -51,6 +51,9 @@ object DataTables {
         Spec("health_days", true, ALL_SCOPES) { it.healthDao().deleteAllDays() },
         Spec("health_weight_readings", true, ALL_SCOPES) { it.healthDao().deleteAllWeightReadings() },
         Spec("daily_report_ai_summaries", true, WIPE_AND_FULL) { it.dailyReportAiSummaryDao().deleteAll() },
+        // v40: per-item snoozes are device-local (never synced/exported). Wiped on sign-out because
+        // the item ids belong to the account; not observed, so editing one never triggers a sync.
+        Spec("item_snoozes", false, setOf(Scope.SIGN_OUT_WIPE)) { it.itemSnoozeDao().deleteAll() },
         // Device-local settings: observed (synced AI columns live here) but never wiped/replaced.
         Spec("app_settings", true, emptySet()) { },
     )

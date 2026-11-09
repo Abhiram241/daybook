@@ -1,6 +1,10 @@
 package com.daybook.app.data
 
 import com.daybook.app.util.DateTimeUtils
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.transformLatest
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -108,3 +112,18 @@ internal fun expiryDelayMs(untilMs: Long, now: Long, cushionMs: Long = 5_000L): 
  */
 internal fun slotsToMint(slots: List<Long>, window: SkipWindow, existingScheduled: Set<Long>): List<Long> =
     slots.filter { it >= window.fromMs && it < window.toMs && it !in existingScheduled }
+
+/**
+ * Turns a stream of stored break end times into the ACTIVE end time: emits the end while it is in
+ * the future, then emits 0 by itself when [now] reaches it (no other database write needed), and
+ * 0 for none/cleared. [now] is a parameter so tests use virtual time.
+ */
+internal fun activeUntilFlow(stored: Flow<Long>, now: () -> Long): Flow<Long> =
+    stored.distinctUntilChanged().transformLatest { until ->
+        val remaining = until - now()
+        if (until > 0L && remaining > 0L) {
+            emit(until)
+            delay(remaining)
+        }
+        emit(0L)
+    }.distinctUntilChanged()

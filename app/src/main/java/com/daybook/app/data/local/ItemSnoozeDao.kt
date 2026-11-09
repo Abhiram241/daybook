@@ -24,4 +24,7 @@ interface ItemSnoozeDao {
 
     @Query("DELETE FROM item_snoozes WHERE item_id = :itemId")
     suspend fun delete(itemId: String)
+
+    @Query("DELETE FROM item_snoozes")
+    suspend fun deleteAll()
 }
