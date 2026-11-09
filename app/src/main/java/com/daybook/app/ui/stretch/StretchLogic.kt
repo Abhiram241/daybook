@@ -23,7 +23,8 @@ object StretchLogic {
             val parts = t.split(':')
             if (parts.size != 2) return null
             val (m, s) = parts
-            if (m.isEmpty() || s.isEmpty() || s.length > 2 || m.length > 4) return null
+            // Seconds must be exactly two digits: "1:5" is ambiguous (1:05 or 1:50), so reject it.
+            if (m.isEmpty() || s.length != 2 || m.length > 4) return null
             if (!m.all { it in '0'..'9' } || !s.all { it in '0'..'9' }) return null
             val sec = s.toInt()
             if (sec > 59) return null

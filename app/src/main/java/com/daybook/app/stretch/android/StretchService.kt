@@ -36,14 +36,15 @@ class StretchService : Service() {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
                 )
             } catch (t: Exception) {
-                Log.w(TAG, "startForeground refused", t)
+                Log.w(TAG, "startForeground refused; stopping service", t)
+                session.reportStartFailure("Android would not start the stretch service. Open the app and try again.")
                 shutdown()
                 return START_NOT_STICKY
             }
             shutDown = false
+            // A second ACTION_START while a run is starting/active is a no-op (the live run keeps going).
             if (plan == null || !session.startRun(plan) { shutdown() }) {
-                // No plan (stale intent) or a run already exists: do not leave an empty FGS behind.
-                if (plan == null) shutdown()
+                if (plan == null && !session.hasRun) shutdown() // truly stale intent: no empty FGS behind
             }
         } else {
             val event = StretchNotificationModel.eventFor(action)
@@ -79,7 +80,7 @@ class StretchService : Service() {
          * a foreground-service start; the caller shows a toast.
          */
         fun start(context: Context, plan: RoutinePlan, session: StretchSession): Boolean {
-            session.prepare(plan)
+            if (!session.prepare(plan)) return true // already starting/running: ignore the repeat tap
             val i = Intent(context, StretchService::class.java).setAction(StretchNotificationModel.ACTION_START)
             return try {
                 ContextCompat.startForegroundService(context, i)

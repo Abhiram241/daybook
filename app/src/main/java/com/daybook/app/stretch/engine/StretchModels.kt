@@ -118,6 +118,10 @@ sealed interface Effect {
     /** Abandon audio focus 1.5 s after the last cue unless another cue re-acquires. */
     data object ReleaseFocusLater : Effect
     data object ReleaseFocusNow : Effect
+    /** Keep focus (cancel a pending release) while paused for a transient loss; released after a long idle. */
+    data object HoldFocus : Effect
+    /** Re-arm the wake-lock timeout (no-op when not held). */
+    data class ExtendWakeLock(val timeoutMs: Long) : Effect
     data class AcquireWakeLock(val timeoutMs: Long) : Effect
     data object ReleaseWakeLock : Effect
     data object NotifyState : Effect

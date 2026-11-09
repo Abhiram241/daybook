@@ -35,9 +35,9 @@ fun RunResult.toStretchRun(nowMs: Long, zone: ZoneId): StretchRun {
     )
 }
 
-/** True when the result should be written: any COMPLETED run, or PARTIAL with at least 10 s active. */
+/** True when the result should be written: COMPLETED or PARTIAL with at least 10 s active (floor applies to every result). */
 fun RunResult.shouldRecord(): Boolean =
-    status == RunStatus.COMPLETED || (status == RunStatus.PARTIAL && activeMs >= STRETCH_MIN_RECORD_SECONDS * 1000L)
+    (status == RunStatus.COMPLETED || status == RunStatus.PARTIAL) && activeMs >= STRETCH_MIN_RECORD_SECONDS * 1000L
 
 fun StretchRun.isCompleted(): Boolean = status == StretchRun.STATUS_COMPLETED
 
@@ -95,9 +95,14 @@ fun StretchRun.toReportSummary(): StretchRunSummary = StretchRunSummary(
     totalStretches = totalStretches
 )
 
+/** Routine name safe for one prompt line: control chars and line breaks become spaces, capped at 80. */
+fun sanitizeForPrompt(raw: String): String =
+    raw.map { if (it.isISOControl() || it == '\u2028' || it == '\u2029') ' ' else it }
+        .joinToString("").replace(Regex("\\s+"), " ").trim().take(80)
+
 /** Prompt line for one run (no trailing newline). */
 fun StretchRunSummary.promptLine(): String =
-    "- Stretching: $routineName, ${if (completed) "completed" else "partly completed"}, " +
+    "- Stretching: ${sanitizeForPrompt(routineName).ifBlank { "Stretching" }}, ${if (completed) "completed" else "partly completed"}, " +
         "$activeMinutes min, $completedStretches of $totalStretches stretches"
 
 fun List<StretchRun>.forDate(date: LocalDate): List<StretchRun> =

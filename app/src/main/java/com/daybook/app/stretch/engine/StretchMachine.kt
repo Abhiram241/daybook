@@ -12,6 +12,8 @@ object StretchMachine {
     const val PARTIAL_MIN_ACTIVE_MS = 10_000L
     const val WAKE_LOCK_EXTRA_MS = 5 * 60_000L
     const val FOCUS_RELEASE_DELAY_MS = 1_500L
+    /** Longest focus is held while paused for a transient audio loss, waiting for the interrupter to end. */
+    const val FOCUS_HOLD_PAUSED_MS = 10 * 60_000L
     const val MIN_DURATION_SEC = 1
     const val MAX_DURATION_SEC = 3600
     const val MAX_PREP_SEC = 600
@@ -81,17 +83,46 @@ object StretchMachine {
                 if (paused != null && paused.reason == PauseReason.AUDIO_TRANSIENT) resume(a, paused, now) else Transition(a)
             is StretchEvent.Next -> {
                 val settled = settle(a, now)
-                if (a.index + 1 < a.plan.steps.size) enterStep(settled, a.index + 1, now, restartPrefix(a))
-                else finish(settled, RunStatus.COMPLETED, restartPrefix(a))
+                when {
+                    a.index + 1 >= a.plan.steps.size -> finish(settled, stopStatus(settled), restartPrefix(a))
+                    paused != null && paused.reason != PauseReason.USER ->
+                        stepWhilePaused(settled, a.index + 1, now, paused.reason)
+                    else -> enterStep(settled, a.index + 1, now, restartPrefix(a) + extendWake(a))
+                }
             }
-            is StretchEvent.Prev -> enterStep(settle(a, now), maxOf(0, a.index - 1), now, restartPrefix(a))
+            is StretchEvent.Prev -> {
+                val settled = settle(a, now)
+                val target = maxOf(0, a.index - 1)
+                if (paused != null && paused.reason != PauseReason.USER) stepWhilePaused(settled, target, now, paused.reason)
+                else enterStep(settled, target, now, restartPrefix(a) + extendWake(a))
+            }
             is StretchEvent.Stop -> {
                 val settled = settle(a, now)
-                val status = if (settled.activeMs >= PARTIAL_MIN_ACTIVE_MS) RunStatus.PARTIAL else RunStatus.DISCARDED
-                finish(settled, status, emptyList())
+                finish(settled, stopStatus(settled), emptyList())
             }
             is StretchEvent.Start, is StretchEvent.Dismiss -> Transition(a)
         }
+    }
+
+    /** Re-budget the wake lock on every manual step change so Prev loops cannot outlive it. */
+    private fun extendWake(a: StretchState.Active): List<Effect> =
+        if (a.phase is Phase.Paused) emptyList() else listOf(Effect.ExtendWakeLock(wakeLockTimeoutMs(a.plan)))
+
+    /** Stop / Next-past-the-last: PARTIAL only with at least 10 s of real activity, else DISCARDED. */
+    private fun stopStatus(settled: StretchState.Active): RunStatus =
+        if (settled.activeMs >= PARTIAL_MIN_ACTIVE_MS) RunStatus.PARTIAL else RunStatus.DISCARDED
+
+    /**
+     * Next/Prev during a CALL / NOISY / AUDIO pause: move to the stretch but stay paused (no speech,
+     * no beep, no wake lock) so a notification tap cannot restart audio into a call.
+     */
+    private fun stepWhilePaused(a: StretchState.Active, index: Int, now: Long, reason: PauseReason): Transition {
+        val step = a.plan.steps[index]
+        val frozen = if (a.ttsUnavailable || step.name.isBlank()) {
+            if (step.prepSec > 0) Phase.Paused(PausedKind.PREP, step.prepSec * 1000L, Int.MAX_VALUE, reason)
+            else Phase.Paused(PausedKind.TIMER, step.durationSec * 1000L, Int.MAX_VALUE, reason)
+        } else Phase.Paused(PausedKind.SPEAKING, 0, Int.MAX_VALUE, reason)
+        return Transition(a.copy(index = index, lastActiveAtMs = now, phase = frozen), listOf(Effect.NotifyState))
     }
 
     /** Effects needed before re-entering a stretch: undo a paused wake-lock release, drop pending speech. */
@@ -164,7 +195,7 @@ object StretchMachine {
     private fun advance(a: StretchState.Active, now: Long): Transition {
         val done = a.copy(completedSteps = a.completedSteps + a.index)
         return if (a.index + 1 < a.plan.steps.size) enterStep(done, a.index + 1, now, emptyList())
-        else finish(done, RunStatus.COMPLETED, emptyList())
+        else finish(done, if (done.completed >= done.plan.steps.size) RunStatus.COMPLETED else stopStatus(done), emptyList())
     }
 
     private fun pause(a: StretchState.Active, reason: PauseReason, now: Long): Transition {
@@ -172,7 +203,7 @@ object StretchMachine {
         if (existing != null) {
             // A stronger reason replaces a transient audio pause so focus gain cannot auto-resume it.
             return if (existing.reason == PauseReason.AUDIO_TRANSIENT && reason != PauseReason.AUDIO_TRANSIENT) {
-                Transition(a.copy(phase = existing.copy(reason = reason)), listOf(Effect.NotifyState))
+                Transition(a.copy(phase = existing.copy(reason = reason)), listOf(Effect.ReleaseFocusLater, Effect.NotifyState))
             } else Transition(a)
         }
         val settled = settle(a, now)
@@ -184,7 +215,9 @@ object StretchMachine {
         }
         val fx = buildList {
             if (a.phase is Phase.Speaking) add(Effect.CancelSpeech)
-            add(Effect.ReleaseFocusLater)
+            // Transient loss: keep (bounded) focus so the interrupter's end reaches us as
+            // AudioFocusGained. Every other reason releases focus shortly.
+            add(if (reason == PauseReason.AUDIO_TRANSIENT) Effect.HoldFocus else Effect.ReleaseFocusLater)
             add(Effect.ReleaseWakeLock)
             add(Effect.NotifyState)
         }
@@ -204,10 +237,13 @@ object StretchMachine {
                     listOf(wake, Effect.AcquireFocus, Effect.Speak(a.step.name, token), Effect.NotifyState),
                 )
             }
-            PausedKind.PREP -> Transition(base.copy(phase = Phase.Prep(now + p.remainingMs)), listOf(wake, Effect.NotifyState))
+            PausedKind.PREP -> Transition(
+                base.copy(phase = Phase.Prep(now + p.remainingMs)),
+                listOf(wake, Effect.ReleaseFocusLater, Effect.NotifyState),
+            )
             PausedKind.TIMER -> Transition(
                 base.copy(phase = Phase.Timer(now + p.remainingMs, p.lastBeepRemaining)),
-                listOf(wake, Effect.NotifyState),
+                listOf(wake, Effect.ReleaseFocusLater, Effect.NotifyState),
             )
         }
     }

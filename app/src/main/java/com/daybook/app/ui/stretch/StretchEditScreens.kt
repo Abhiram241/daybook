@@ -58,7 +58,7 @@ import com.daybook.app.ui.theme.Spacing
 
 private fun errorText(e: StretchLogic.StretchFormError?): String? = when (e) {
     StretchLogic.StretchFormError.NameBlank -> "Give the stretch a name"
-    StretchLogic.StretchFormError.DurationInvalid -> "Use seconds (45) or mm:ss (1:30), from 1 s to 60:00"
+    StretchLogic.StretchFormError.DurationInvalid -> "Use seconds (45) or mm:ss with two-digit seconds (1:30), from 1 s to 60:00"
     null -> null
 }
 

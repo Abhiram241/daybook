@@ -244,13 +244,80 @@ class StretchMachineTest {
         assertTrue(d.active.phase is Phase.Speaking) // prep restarts too (speech + prep flow)
     }
 
-    @Test fun nextOnLastFinishesCompleted() {
+    @Test fun nextOnLastWithRealTimeIsPartialNotCompleted() {
         val d = Driver(plan(step("A", 10)))
         d.send(StretchEvent.Next, 12_000)
         val fin = d.state as StretchState.Finished
-        assertEquals(RunStatus.COMPLETED, fin.status)
+        assertEquals(RunStatus.PARTIAL, fin.status)
         assertEquals(0, fin.completed)
         assertEquals(1, d.count { it is Effect.Persist })
+    }
+
+    @Test fun nextMashedThroughRoutineIsDiscardedNotCompleted() {
+        val d = Driver(plan(step("A", 30), step("B", 30), step("C", 30)))
+        d.send(StretchEvent.Next, 300)
+        d.send(StretchEvent.Next, 600)
+        d.send(StretchEvent.Next, 900)
+        val fin = d.state as StretchState.Finished
+        assertEquals(RunStatus.DISCARDED, fin.status)
+        assertEquals(0, d.count { it is Effect.Persist })
+    }
+
+    @Test fun naturalFinishAfterSkipIsPartialNotCompleted() {
+        val d = Driver(plan(step("A", 10, 0), step("B", 10, 0)), ttsUnavailable = true)
+        d.send(StretchEvent.Next, 1000) // skip A
+        d.advanceTo(11_000) // B runs fully
+        val fin = d.state as StretchState.Finished
+        assertEquals(RunStatus.PARTIAL, fin.status)
+        assertEquals(1, fin.completed)
+    }
+
+    @Test fun naturalFullCompletionIsCompleted() {
+        val d = Driver(plan(step("A", 10, 0), step("B", 10, 0)), ttsUnavailable = true)
+        d.advanceTo(20_000)
+        assertEquals(RunStatus.COMPLETED, (d.state as StretchState.Finished).status)
+    }
+
+    @Test fun transientPauseHoldsFocusAndFocusGainResumes() {
+        val d = Driver(plan(step("A", 30, 0)), ttsUnavailable = true)
+        d.clearLog()
+        d.send(StretchEvent.Pause(PauseReason.AUDIO_TRANSIENT), 2000)
+        assertEquals(1, d.count { it is Effect.HoldFocus })
+        assertEquals(0, d.count { it is Effect.ReleaseFocusLater })
+        d.send(StretchEvent.AudioFocusGained, 60_000)
+        assertTrue(d.active.phase is Phase.Timer)
+        assertEquals(1, d.count { it is Effect.ReleaseFocusLater }) // normal 1.5 s release after resume
+    }
+
+    @Test fun userPauseStillReleasesFocusLater() {
+        val d = Driver(plan(step("A", 30, 0)), ttsUnavailable = true)
+        d.clearLog()
+        d.send(StretchEvent.Pause(PauseReason.USER), 2000)
+        assertEquals(0, d.count { it is Effect.HoldFocus })
+        assertEquals(1, d.count { it is Effect.ReleaseFocusLater })
+    }
+
+    @Test fun nextPrevWhilePausedByCallStaysPausedAndSilent() {
+        val d = Driver(plan(step("A", 30), step("B", 30), step("C", 30)))
+        d.send(StretchEvent.Pause(PauseReason.CALL), 100)
+        d.clearLog()
+        d.send(StretchEvent.Next, 200)
+        assertEquals(1, d.active.index)
+        assertEquals(PauseReason.CALL, d.active.pausedBy)
+        d.send(StretchEvent.Prev, 300)
+        assertEquals(0, d.active.index)
+        assertEquals(PauseReason.CALL, d.active.pausedBy)
+        assertEquals(0, d.count { it is Effect.Speak || it is Effect.Beep || it is Effect.AcquireWakeLock })
+        d.send(StretchEvent.Resume, 400)
+        assertTrue(d.active.phase is Phase.Speaking)
+    }
+
+    @Test fun prevAndNextExtendWakeLockWhenRunning() {
+        val d = Driver(plan(step("A", 30), step("B", 30)))
+        d.clearLog()
+        d.send(StretchEvent.Prev, 500)
+        d.send(StretchEvent.Next, 600)
+        assertEquals(2, d.count { it is Effect.ExtendWakeLock })
     }
 
     @Test fun stopThreshold() {

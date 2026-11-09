@@ -68,6 +68,36 @@ class AudioFocusController(
     }
 }
 
+/**
+ * Detects a call / ringing / VoIP as soon as AudioManager.mode changes (API 31+ listener, no
+ * permission), so the routine pauses mid-stretch instead of at the next cue. Below API 31 the
+ * check still happens at each cue (AudioFocusController.request) and via focus loss.
+ */
+class CallModeWatcher(
+    context: Context,
+    private val send: (StretchEvent) -> Unit,
+) {
+    private val audio = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var listener: Any? = null
+
+    fun register() {
+        if (android.os.Build.VERSION.SDK_INT < 31 || listener != null) return
+        val l = AudioManager.OnModeChangedListener { mode ->
+            if (AudioEventMapping.isCallMode(mode)) send(AudioEventMapping.forCall())
+        }
+        listener = l
+        runCatching { audio.addOnModeChangedListener(java.util.concurrent.Executor { it.run() }, l) }
+        // A call may already be ringing at start.
+        if (AudioEventMapping.isCallMode(audio.mode)) send(AudioEventMapping.forCall())
+    }
+
+    fun unregister() {
+        val l = listener as? AudioManager.OnModeChangedListener ?: return
+        listener = null
+        runCatching { audio.removeOnModeChangedListener(l) }
+    }
+}
+
 /** Registered only while a routine runs; unplugged headphones / BT drop -> pause. */
 class BecomingNoisyWatcher(
     private val context: Context,
