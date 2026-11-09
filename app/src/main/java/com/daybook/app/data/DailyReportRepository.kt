@@ -3,6 +3,7 @@ package com.daybook.app.data
 import com.daybook.app.data.health.HealthCardKind
 import com.daybook.app.data.health.visibleHealthCards
 import com.daybook.app.data.local.AppDatabase
+import com.daybook.app.data.stretch.toReportSummary
 import com.daybook.app.data.model.DailyReportAiSummary
 import com.daybook.app.data.model.FoodMedOccurrence
 import com.daybook.app.data.model.FoodMedTask
@@ -62,7 +63,13 @@ data class DailyReportData(
         get() = workout == null && health == null && intake.isEmpty() && todo.isEmpty()
 }
 
-data class WorkoutSectionData(val sessions: List<WorkoutSessionSummary>)
+data class WorkoutSectionData(
+    val sessions: List<WorkoutSessionSummary>,
+    /** S6: stretch runs of the day. Lives in the WORKOUT category: same toggle, same consent gate. */
+    val stretches: List<com.daybook.app.data.stretch.StretchRunSummary> = emptyList()
+) {
+    val isEmpty: Boolean get() = sessions.isEmpty() && stretches.isEmpty()
+}
 
 data class WorkoutSessionSummary(
     val title: String,
@@ -201,9 +208,14 @@ class DailyReportRepository @Inject constructor(
         // C1 — each section is wrapped in its own `.catch{}` (HomeViewModel's established
         // pattern) so one section's failure degrades to that section being absent (R-DR1)
         // instead of crashing the whole combine chain / the entire Daily Report tab.
-        val workoutFlow: Flow<WorkoutSectionData?> = database.workoutDao()
-            .observeSessionsForLocalDate(dateStr)
-            .flatMapLatest { sessions -> flow { emit(buildWorkoutSection(sessions)) } }
+        val stretchRunsFlow = database.stretchDao().observeRuns()
+            .map { runs -> runs.filter { it.localDate == dateStr }.sortedBy { it.startedAt } }
+            .distinctUntilChanged()
+            .catch { recordUnhandledException(it); emit(emptyList()) }
+        val workoutFlow: Flow<WorkoutSectionData?> = combine(
+            database.workoutDao().observeSessionsForLocalDate(dateStr), stretchRunsFlow
+        ) { sessions, runs -> sessions to runs }
+            .flatMapLatest { (sessions, runs) -> flow { emit(buildWorkoutSection(sessions, runs)) } }
             .flowOn(Dispatchers.Default)
             .catch { recordUnhandledException(it); emit(null) }
 
@@ -301,8 +313,11 @@ class DailyReportRepository @Inject constructor(
     /** §1.1 — session title (or "Ad-hoc workout"), duration, total volume + set count (the same
      *  pure [sessionStats] the live session header already computes — reused, not reimplemented),
      *  exercise list with per-exercise best set. */
-    private suspend fun buildWorkoutSection(sessions: List<com.daybook.app.data.model.WorkoutSession>): WorkoutSectionData? {
-        if (sessions.isEmpty()) return null
+    private suspend fun buildWorkoutSection(
+        sessions: List<com.daybook.app.data.model.WorkoutSession>,
+        stretchRuns: List<com.daybook.app.data.model.StretchRun> = emptyList()
+    ): WorkoutSectionData? {
+        if (sessions.isEmpty() && stretchRuns.isEmpty()) return null
         val summaries = sessions.map { session ->
             val sets = database.workoutDao().getSetsForSession(session.id)
             val exercises = database.workoutDao().getExercisesForSession(session.id)
@@ -330,7 +345,7 @@ class DailyReportRepository @Inject constructor(
                 exercises = exerciseSummaries
             )
         }
-        return WorkoutSectionData(summaries)
+        return WorkoutSectionData(summaries, stretchRuns.map { it.toReportSummary() })
     }
 
     /** §1.3 — reuses the existing [RedFlag] label meanings rather than inventing new copy; only

@@ -222,6 +222,27 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
 
 @Composable
 private fun WorkoutSectionBody(workout: WorkoutSectionData) {
+    workout.stretches.forEachIndexed { i, run ->
+        if (i > 0 || workout.sessions.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
+            Spacer(Modifier.height(8.dp))
+        }
+        Text(run.routineName, style = MaterialTheme.typography.bodyLarge, color = DaybookColors.TextPrimary)
+        Text(
+            listOf(
+                if (run.completed) "Completed" else "Partly completed",
+                "${run.activeMinutes} min",
+                "${run.completedStretches}/${run.totalStretches} stretches"
+            ).joinToString(" · "),
+            style = DaybookText.Caption, color = DaybookColors.TextMuted
+        )
+    }
+    if (workout.stretches.isNotEmpty() && workout.sessions.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
+        Spacer(Modifier.height(8.dp))
+    }
     workout.sessions.forEachIndexed { i, session ->
         if (i > 0) {
             Spacer(Modifier.height(8.dp))

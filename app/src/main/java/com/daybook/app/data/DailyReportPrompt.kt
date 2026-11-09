@@ -1,5 +1,6 @@
 package com.daybook.app.data
 
+import com.daybook.app.data.stretch.promptLine
 import com.daybook.app.data.workout.WeightUnit
 import com.daybook.app.data.workout.formatWeight
 import com.daybook.app.util.formatHealthCalories
@@ -134,7 +135,7 @@ private fun appendDaySections(
 ) {
     if (ReportCategory.WORKOUT in categories) {
         sb.append("## Workout\n")
-        if (workout == null || workout.sessions.isEmpty()) {
+        if (workout == null || workout.isEmpty) {
             sb.append("No workout logged.\n\n")
         } else {
             workout.sessions.forEach { s ->
@@ -147,6 +148,8 @@ private fun appendDaySections(
                     sb.append("\n")
                 }
             }
+            // S6: stretch runs; routine name, status, counts and minutes only. Never notes.
+            workout.stretches.forEach { sb.append(it.promptLine()).append("\n") }
             sb.append("\n")
         }
     }

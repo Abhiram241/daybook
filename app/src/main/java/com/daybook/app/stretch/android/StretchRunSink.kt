@@ -1,5 +1,6 @@
 package com.daybook.app.stretch.android
 
+import com.daybook.app.data.stretch.RoomStretchRunSink
 import com.daybook.app.stretch.engine.RunRecorderPort
 import com.daybook.app.stretch.engine.RunResult
 import dagger.Binds
@@ -33,7 +34,7 @@ class InMemoryStretchRunSink @Inject constructor() : StretchRunSink {
 @InstallIn(SingletonComponent::class)
 abstract class StretchRunSinkModule {
     @Binds
-    abstract fun bindSink(impl: InMemoryStretchRunSink): StretchRunSink
+    abstract fun bindSink(impl: RoomStretchRunSink): StretchRunSink
 }
 
 class SinkRunRecorder(private val sink: StretchRunSink) : RunRecorderPort {
