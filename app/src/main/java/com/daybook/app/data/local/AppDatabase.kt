@@ -59,7 +59,14 @@ import com.daybook.app.util.enums.Converters
     // BEAST_MODE_ROUND_2026-09-16_PLAN.md §S1: one new table + one app_settings column, 100%
     // additive (MIGRATION_31_32). WorkoutSessionPhoto is device-local only — see its own KDoc.
     com.daybook.app.data.model.WorkoutSessionPhoto::class,
-    com.daybook.app.data.model.ItemSnooze::class
+    com.daybook.app.data.model.ItemSnooze::class,
+    // v41 (Beast Mode Stretches): five additive tables (MIGRATION_40_41). Synced via DataTables;
+    // stretch_tombstones backs the S5 delete-wins merge.
+    com.daybook.app.data.model.Stretch::class,
+    com.daybook.app.data.model.StretchRoutine::class,
+    com.daybook.app.data.model.StretchRoutineItem::class,
+    com.daybook.app.data.model.StretchRun::class,
+    com.daybook.app.data.model.StretchTombstone::class
     // Build 50 (owner review of the Health tab screenshot): two additive nullable columns, 100%
     // additive (MIGRATION_32_33) — `health_days.activity_source_apps` (item 1 — "which app/device
     // wrote this") and `app_settings.rest_timer_sound_uri` (item 2 — customizable rest-timer tone).
@@ -82,7 +89,7 @@ import com.daybook.app.util.enums.Converters
     // v40 (multi-day snooze + perf): app_settings.cooldown_started_epoch, the device-local
     // item_snoozes table, and four lookup indexes (MIGRATION_39_40). item_snoozes is never in
     // DATA_TABLES/BackupModel/ContentHash.
-], version = 40, exportSchema = true)
+], version = 41, exportSchema = true)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun habitDao(): HabitDao
@@ -103,4 +110,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun hydrationDao(): HydrationDao
     abstract fun workoutPhotoDao(): WorkoutPhotoDao
     abstract fun itemSnoozeDao(): ItemSnoozeDao
+    abstract fun stretchDao(): StretchDao
 }

@@ -111,7 +111,69 @@ data class Definitions(
     /** A4 (§4.2) — Routines are DEFINITIONS, like habits and custom exercises: no local_date, so
      *  they do NOT belong in [DayEntry] and are NOT month-partitioned. */
     @EncodeDefault(EncodeDefault.Mode.NEVER)
-    val routines: List<RoutineDef> = emptyList()
+    val routines: List<RoutineDef> = emptyList(),
+
+    /** v41 (Stretches) - the stretch library. `@EncodeDefault(NEVER)`: empty lists leave the
+     *  definitions hash byte-identical to before this build. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val stretches: List<StretchDef> = emptyList(),
+    /** v41 - stretch routines, items nested (replaced wholesale with their routine). */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val stretchRoutines: List<StretchRoutineDef> = emptyList(),
+    /** v41 - delete markers for the S5 sync merge. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val deletedStretchIds: List<Tombstone> = emptyList(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val deletedStretchRoutineIds: List<Tombstone> = emptyList()
+)
+
+@Serializable
+data class StretchDef(
+    val id: String,
+    val name: String,
+    val durationSeconds: Int,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val repeats: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val notes: String? = null,
+    val isStarter: Boolean = false,
+    val createdAt: Long,        // epoch ms (lossless; S5 merge compares updatedAt)
+    val updatedAt: Long
+)
+
+@Serializable
+data class StretchRoutineDef(
+    val id: String,
+    val name: String,
+    val prepSeconds: Int = 5,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val items: List<StretchRoutineItemDef> = emptyList()
+)
+
+@Serializable
+data class StretchRoutineItemDef(
+    val id: String,
+    val stretchId: String,
+    val orderIndex: Int,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val prepOverrideSeconds: Int? = null
+)
+
+@Serializable
+data class Tombstone(val id: String, val deletedAt: Long)
+
+/** v41 - one stretch routine run, nested in the [DayEntry] of its local date. */
+@Serializable
+data class StretchRunLog(
+    val id: String,
+    val startedAt: Long,
+    val endedAt: Long,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val routineId: String? = null,
+    val routineName: String,
+    val status: String,
+    val totalStretches: Int,
+    val completedStretches: Int,
+    val plannedSeconds: Int,
+    val activeSeconds: Int,
+    val createdAt: Long
 )
 
 @Serializable
@@ -258,7 +320,12 @@ data class DayEntry(
      *  null default so a day without it is byte-identical to before this build (same rule as
      *  [aiSummary]); an older client simply ignores the key. */
     @EncodeDefault(EncodeDefault.Mode.NEVER)
-    val hydrationMl: Int? = null
+    val hydrationMl: Int? = null,
+
+    /** v41 (Stretches) - that local date's routine runs. `@EncodeDefault(NEVER)`: a day without
+     *  runs is byte-identical to before this build. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val stretchRuns: List<StretchRunLog> = emptyList()
 )
 
 /** DAILY_REPORT_PLAN.md §3.6 — one cached AI summary per day; regenerating replaces it in place,

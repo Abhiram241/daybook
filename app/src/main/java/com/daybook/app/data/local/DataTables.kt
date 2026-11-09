@@ -51,6 +51,12 @@ object DataTables {
         Spec("health_days", true, ALL_SCOPES) { it.healthDao().deleteAllDays() },
         Spec("health_weight_readings", true, ALL_SCOPES) { it.healthDao().deleteAllWeightReadings() },
         Spec("daily_report_ai_summaries", true, WIPE_AND_FULL) { it.dailyReportAiSummaryDao().deleteAll() },
+        // v41 Stretches: SYNC-scoped (observed) and replaced by full/Beast imports like routines.
+        Spec("stretch_routine_items", true, ALL_SCOPES) { it.stretchDao().deleteAllItems() },
+        Spec("stretch_routines", true, ALL_SCOPES) { it.stretchDao().deleteAllRoutines() },
+        Spec("stretches", true, ALL_SCOPES) { it.stretchDao().deleteAllStretches() },
+        Spec("stretch_runs", true, ALL_SCOPES) { it.stretchDao().deleteAllRuns() },
+        Spec("stretch_tombstones", true, ALL_SCOPES) { it.stretchDao().deleteAllTombstones() },
         // v40: per-item snoozes are device-local (never synced/exported). Wiped on sign-out because
         // the item ids belong to the account; not observed, so editing one never triggers a sync.
         Spec("item_snoozes", false, setOf(Scope.SIGN_OUT_WIPE)) { it.itemSnoozeDao().deleteAll() },
