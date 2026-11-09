@@ -171,7 +171,7 @@ fun HabitFormScaffold(
                     ReminderTimesEditor(
                         times = state.times,
                         onAdd = { if (state.times.none { t -> t == it }) { state.times.add(it); state.times.sort() } },
-                        onUpdate = { i, t -> state.times[i] = t; state.times.sort() },
+                        onUpdate = { i, t -> state.times.updateTimeMerging(i, t) },
                         onRemove = { state.times.removeAt(it) }
                     )
                 }
@@ -191,7 +191,7 @@ fun HabitFormScaffold(
                         // accent ring, matching how the icon renders on the card (was a circular
                         // CircleIconButton, a different shape from the card's rounded-square tile).
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(Icons.getCuratedIconSet()) { ic ->
+                            items(Icons.getCuratedIconSet(), key = { it }) { ic ->
                                 val selected = state.iconKey == ic
                                 Box(
                                     modifier = Modifier

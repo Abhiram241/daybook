@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.daybook.app.ui.theme.AppShapes
 import com.daybook.app.ui.theme.DaybookColors
@@ -88,7 +89,7 @@ fun SegmentedControl(
         Box(Modifier.matchParentSize()) {
             Box(
                 Modifier
-                    .offset(x = pillX)
+                    .offset { IntOffset(pillX.roundToPx(), 0) } // F-094: read animated value in layout phase
                     .width(segWidth)
                     .fillMaxHeight()
                     .clip(AppShapes.segmented)

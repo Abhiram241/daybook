@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -20,12 +21,13 @@ fun EditHabitScreen(
     routinesViewModel: RoutinesViewModel = hiltViewModel(),
     formViewModel: AddHabitViewModel = hiltViewModel()
 ) {
-    val state = remember { HabitFormState() }
-    var initialized by remember { mutableStateOf(false) }
+    val state = rememberSaveable(saver = habitFormStateSaver) { HabitFormState() }
+    var initialized by rememberSaveable { mutableStateOf(false) }
     val errorMessage by formViewModel.errorMessage.collectAsStateWithLifecycle()
     val successMessage by formViewModel.successMessage.collectAsStateWithLifecycle()
 
     LaunchedEffect(habitId) {
+        if (initialized) return@LaunchedEffect // restored after rotation: keep unsaved edits
         routinesViewModel.getHabitById(habitId) { habit ->
             habit?.let {
                 state.title = it.title

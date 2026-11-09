@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.launchIn
 import com.daybook.app.util.recordUnhandledException
@@ -34,6 +36,7 @@ import java.time.LocalDate
 import javax.inject.Inject
 
 private const val HISTORY_LIMIT = 200
+private const val SETS_REVISION_DEBOUNCE_MS = 500L
 
 /** Item 13 (§13b) — "Date ▾ / Muscle ▾", the third filter-bar chip. Session-local (not persisted),
  *  same treatment `AddExerciseViewModel`'s own group chip already gets. */
@@ -44,6 +47,7 @@ enum class HistoryGroupingMode { DATE, MUSCLE }
  * question 3) and Edit/Duplicate-as-routine overflow actions (open question 4), on top of A6a's
  * original flat list.
  */
+@OptIn(FlowPreview::class)
 @HiltViewModel
 class WorkoutHistoryViewModel @Inject constructor(
     private val repo: WorkoutRepository,
@@ -87,7 +91,17 @@ class WorkoutHistoryViewModel @Inject constructor(
         // §2.5 fix — also re-runs on `observeSetsRevision()`'s emissions, so editing a completed
         // session's sets (without re-finishing, so `workout_sessions` itself never changes) still
         // refreshes this row's volume/set-count instead of going stale until the process restarts.
-        combine(rawSessions, repo.observeSetsRevision()) { list, _ -> list }.onEach { list ->
+        // F-091: a burst of set edits fires observeSetsRevision() many times; coalesce those (500 ms)
+        // but let a changed page of sessions through immediately so first paint is not delayed.
+        var lastIds: List<String>? = null
+        combine(rawSessions, repo.observeSetsRevision()) { list, _ -> list }
+            .debounce { list ->
+                val ids = list.map { it.id }
+                val changed = ids != lastIds
+                lastIds = ids
+                if (changed) 0L else SETS_REVISION_DEBOUNCE_MS
+            }
+            .onEach { list ->
             val ids = list.map { it.id }
             if (ids.isEmpty()) return@onEach
             runCatching { repo.sessionAggregates(ids) }.onSuccess { agg -> _aggregatesBySession.update { it + agg } }

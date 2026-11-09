@@ -10,7 +10,7 @@ fun AddHabitScreen(
     onNavigateBack: () -> Unit = {},
     viewModel: AddHabitViewModel = hiltViewModel()
 ) {
-    val state = remember { HabitFormState() }
+    val state = rememberSaveable(saver = habitFormStateSaver) { HabitFormState() }
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val successMessage by viewModel.successMessage.collectAsStateWithLifecycle()
     val preview by viewModel.nextReminderPreview.collectAsStateWithLifecycle()
@@ -19,8 +19,10 @@ fun AddHabitScreen(
     val defaultSnooze by viewModel.defaultSnooze.collectAsStateWithLifecycle()
     var snoozeSeeded by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(defaultSnooze) {
-        if (!snoozeSeeded && state.snooze == 10) state.snooze = defaultSnooze
-        snoozeSeeded = true
+        if (shouldSeedSnooze(snoozeSeeded, state.snooze, defaultSnooze)) {
+            state.snooze = defaultSnooze
+            snoozeSeeded = true
+        }
     }
 
     LaunchedEffect(successMessage) {

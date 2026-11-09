@@ -4,13 +4,15 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.daybook.app.ui.routines.foodMedFormStateSaver
+import com.daybook.app.ui.routines.shouldSeedSnooze
 
 @Composable
 fun AddFoodMedScreen(
     onNavigateBack: () -> Unit = {},
     viewModel: AddFoodMedViewModel = hiltViewModel()
 ) {
-    val state = remember { FoodMedFormState() }
+    val state = rememberSaveable(saver = foodMedFormStateSaver) { FoodMedFormState() }
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val successMessage by viewModel.successMessage.collectAsStateWithLifecycle()
     val preview by viewModel.nextReminderPreview.collectAsStateWithLifecycle()
@@ -21,8 +23,10 @@ fun AddFoodMedScreen(
     val defaultSnooze by viewModel.defaultSnooze.collectAsStateWithLifecycle()
     var snoozeSeeded by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(defaultSnooze) {
-        if (!snoozeSeeded && state.snooze == 10) state.snooze = defaultSnooze
-        snoozeSeeded = true
+        if (shouldSeedSnooze(snoozeSeeded, state.snooze, defaultSnooze)) {
+            state.snooze = defaultSnooze
+            snoozeSeeded = true
+        }
     }
 
     LaunchedEffect(successMessage) {

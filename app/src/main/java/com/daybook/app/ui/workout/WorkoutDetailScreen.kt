@@ -66,6 +66,15 @@ fun WorkoutDetailScreen(
     val errorToken by viewModel.errorToken.collectAsStateWithLifecycle()
     val muscleGroupFilter by viewModel.muscleGroupFilter.collectAsStateWithLifecycle()
 
+    // F-092: derived lists computed once per input change, not on every recomposition of the lazy block.
+    val filteredExercises = remember(state.exercises, state.exerciseInfo, muscleGroupFilter) {
+        state.exercises.sortedBy { it.orderIndex }
+            .filter { muscleGroupFilter == null || state.exerciseInfo[it.exerciseId]?.primaryMuscle == muscleGroupFilter }
+    }
+    val setsByBlock = remember(state.sets) {
+        state.sets.groupBy { it.workoutExerciseId }.mapValues { e -> e.value.sortedBy { it.setNumber } }
+    }
+
     // §2.2 fix — used to never clear `newSessionId`, so returning to this (retained) screen after
     // "Start this routine again" re-ran this effect and bounced straight back into the session.
     LaunchedEffect(newSessionId) { newSessionId?.let { onSessionStarted(it); viewModel.clearNewSessionId() } }
@@ -178,8 +187,6 @@ fun WorkoutDetailScreen(
                 }
                 Spacer(Modifier.height(Spacing.sm))
             }
-            val filteredExercises = state.exercises.sortedBy { it.orderIndex }
-                .filter { muscleGroupFilter == null || state.exerciseInfo[it.exerciseId]?.primaryMuscle == muscleGroupFilter }
             if (filteredExercises.isEmpty()) {
                 item {
                     EmptyState(
@@ -192,7 +199,7 @@ fun WorkoutDetailScreen(
                 items(filteredExercises, key = { it.id }) { block ->
                     val info = state.exerciseInfo[block.exerciseId]
                     val tint = muscleTint(info?.primaryMuscle ?: MuscleGroup.OTHER)
-                    val blockSets = state.sets.filter { it.workoutExerciseId == block.id }.sortedBy { it.setNumber }
+                    val blockSets = setsByBlock[block.id].orEmpty()
                     SoftCard(tint = tint, modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.sm)) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             ExerciseThumbnail(

@@ -15,7 +15,11 @@ import com.daybook.app.ui.theme.DarkStyle
 import com.daybook.app.ui.theme.LightStyle
 import com.daybook.app.ui.theme.ThemeMode
 import com.daybook.app.ui.theme.FontChoice
+import com.daybook.app.util.BACKUP_IMPORT_MAX_BYTES
 import com.daybook.app.util.StorageUtils
+import com.daybook.app.util.isOverImportCap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.daybook.app.util.safeLaunch
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -293,14 +297,18 @@ class WorkoutSettingsViewModel @Inject constructor(
             _isImportingBeast.value = true
             _beastImportResult.value = null
             try {
-                val size = storageUtils.fileSizeBytes(uri)
-                if (size != null && size > 10 * 1024 * 1024) {
-                    _beastImportResult.value = "That file is too large to be a Daybook backup"
+                // F-036: shared 48 MiB cap (backups can carry photos) + bounded read so a provider
+                // that reports no size cannot bypass it; disk read runs off Main.
+                val size = withContext(Dispatchers.IO) { storageUtils.fileSizeBytes(uri) }
+                if (isOverImportCap(size)) {
+                    _beastImportResult.value = "That file is larger than 48 MB, too large to be a Daybook backup"
                     return@safeLaunch
                 }
-                val json = storageUtils.readText(uri)
+                val json = withContext(Dispatchers.IO) {
+                    storageUtils.readTextCapped(uri, BACKUP_IMPORT_MAX_BYTES.toInt())
+                }
                 if (json.isNullOrBlank()) {
-                    _beastImportResult.value = "Could not read the selected file"
+                    _beastImportResult.value = "Could not read the selected file, or it is larger than 48 MB"
                     return@safeLaunch
                 }
                 val result = exportImportRepository.importBeastModeBackup(json)

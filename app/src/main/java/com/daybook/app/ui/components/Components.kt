@@ -3,6 +3,7 @@ package com.daybook.app.ui.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -78,7 +79,11 @@ fun SoftCard(
     // the yellow-blob GPU-leak fix from v0.5.1 §9 depends on it staying).
     val rm = LocalReduceMotion.current
     val scale by animateFloatAsState(if (pressed) 0.97f else 1f, if (rm) snap() else Motion.pressSpring(), label = "cardScale")
-    val fill by animateColorAsState(if (pressed) tint.fillRaised else tint.fill, label = "cardFill")
+    val fill by animateColorAsState(
+        if (pressed) tint.fillRaised else tint.fill,
+        animationSpec = if (rm) snap() else spring(),
+        label = "cardFill"
+    )
 
     val clickMod = if (onClick != null) {
         Modifier.clickableImpl(interaction, onClick)
@@ -105,7 +110,8 @@ fun SoftCard(
             .then(scaleMod)
             .then(shadowMod)
             .clip(CardShape)
-            .background(fill)
+            // F-094: the animated fill is read in the draw phase only (no recomposition per frame).
+            .drawBehind { drawRect(fill) }
             .border(1.dp, borderColor, CardShape)
             .then(clickMod)
             .padding(contentPadding),
@@ -717,11 +723,11 @@ fun TypingDots(modifier: Modifier = Modifier, dotColor: Color = DaybookColors.Te
     val transition = rememberInfiniteTransition(label = "typingDots")
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
         repeat(3) { index ->
-            val alpha = if (reduceMotion) {
-                0.6f
+            val alphaState: State<Float>? = if (reduceMotion) {
+                null
             } else {
                 val delayMillis = index * 160
-                val anim by transition.animateFloat(
+                transition.animateFloat(
                     initialValue = 0.3f,
                     targetValue = 0.3f,
                     animationSpec = infiniteRepeatable(
@@ -735,14 +741,15 @@ fun TypingDots(modifier: Modifier = Modifier, dotColor: Color = DaybookColors.Te
                     ),
                     label = "typingDot$index"
                 )
-                anim
             }
             Box(
                 Modifier
                     .padding(horizontal = 2.dp)
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(dotColor.copy(alpha = alpha))
+                    // F-094: alpha read in the draw phase via graphicsLayer.
+                    .graphicsLayer { alpha = alphaState?.value ?: 0.6f }
+                    .background(dotColor)
             )
         }
     }

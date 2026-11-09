@@ -19,6 +19,7 @@ import com.daybook.app.data.model.ColorTag
 import com.daybook.app.data.model.DayOfWeek
 import com.daybook.app.data.model.RedFlag
 import com.daybook.app.data.model.TaskType
+import com.daybook.app.ui.routines.updateTimeMerging
 import com.daybook.app.ui.ReminderTimesEditor
 import com.daybook.app.ui.components.*
 import com.daybook.app.ui.icons.Icons
@@ -182,7 +183,7 @@ fun FoodMedFormScaffold(
                 ReminderTimesEditor(
                     times = state.times,
                     onAdd = { if (state.times.none { x -> x == it }) { state.times.add(it); state.times.sort() } },
-                    onUpdate = { i, t -> state.times[i] = t; state.times.sort() },
+                    onUpdate = { i, t -> state.times.updateTimeMerging(i, t) },
                     onRemove = { state.times.removeAt(it) }
                 )
             }
@@ -236,7 +237,7 @@ fun FoodMedFormScaffold(
                     FormGroup("Category") {
                         if (categories.isNotEmpty()) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(categories) { name ->
+                                items(categories, key = { it }) { name ->
                                     DaybookChip(
                                         label = name,
                                         selected = state.customCategory == name,
@@ -300,7 +301,7 @@ fun FoodMedFormScaffold(
                         Spacer(Modifier.height(8.dp))
                         if (prompts.isNotEmpty()) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(prompts) { msg ->
+                                items(prompts, key = { it }) { msg ->
                                     DaybookChip(
                                         label = msg,
                                         selected = state.promptMessage == msg,
@@ -339,7 +340,7 @@ fun FoodMedFormScaffold(
                         // v0.5.3 Phase 5 (§5.11, aligning with §5.10) — IconTile + selected accent
                         // ring, matching the card's rounded-square tile (was a circular button).
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(Icons.getCuratedIconSet()) { ic ->
+                            items(Icons.getCuratedIconSet(), key = { it }) { ic ->
                                 val selected = state.iconKey == ic
                                 Box(
                                     modifier = Modifier

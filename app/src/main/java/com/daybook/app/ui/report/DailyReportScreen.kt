@@ -128,7 +128,7 @@ fun DailyReportScreen(
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
             title = "Daily Report",
-            subtitle = state.selectedDate.format(DateTimeFormatter.ofPattern("EEEE, d MMMM")),
+            subtitle = state.selectedDate.format(SubtitleDateFormatter),
             actions = {
                 Avatar(
                     photoPath = profile.photoPath,
@@ -672,6 +672,8 @@ private fun AiSummaryPanel(
  * "other side", right accent-filled bubble for the user) — reused rather than inventing a new
  * chat visual language, per the round's instruction to check for an existing pattern first.
  */
+private val SubtitleDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, d MMMM")
+
 @Composable
 private fun DailyReportChatScreen(
     viewModel: DailyReportViewModel
@@ -680,7 +682,7 @@ private fun DailyReportChatScreen(
     val draft by viewModel.chatDraft.collectAsStateWithLifecycle()
     val sending by viewModel.chatSending.collectAsStateWithLifecycle()
     val error by viewModel.chatError.collectAsStateWithLifecycle()
-    val visibleMessages = messages.filter { it.role != AiChatRole.SYSTEM }
+    val visibleMessages = remember(messages) { messages.filter { it.role != AiChatRole.SYSTEM } }
 
     val listState = rememberLazyListState()
     LaunchedEffect(visibleMessages.size) {
@@ -711,7 +713,7 @@ private fun DailyReportChatScreen(
                     )
                 }
             }
-            itemsIndexed(visibleMessages) { _, message ->
+            itemsIndexed(visibleMessages, contentType = { _, m -> m.role }) { _, message ->
                 when (message.role) {
                     AiChatRole.ASSISTANT -> AssistantBubble(message.content)
                     else -> UserBubble(message.content)

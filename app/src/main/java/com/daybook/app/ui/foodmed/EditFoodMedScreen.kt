@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.daybook.app.ui.routines.foodMedFormStateSaver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -20,14 +22,15 @@ fun EditFoodMedScreen(
     foodMedViewModel: FoodMedViewModel = hiltViewModel(),
     formViewModel: AddFoodMedViewModel = hiltViewModel()
 ) {
-    val state = remember { FoodMedFormState() }
-    var initialized by remember { mutableStateOf(false) }
+    val state = rememberSaveable(saver = foodMedFormStateSaver) { FoodMedFormState() }
+    var initialized by rememberSaveable { mutableStateOf(false) }
     val errorMessage by formViewModel.errorMessage.collectAsStateWithLifecycle()
     val successMessage by formViewModel.successMessage.collectAsStateWithLifecycle()
     val categories by formViewModel.categories.collectAsStateWithLifecycle()
     val prompts by formViewModel.prompts.collectAsStateWithLifecycle()
 
     LaunchedEffect(taskId) {
+        if (initialized) return@LaunchedEffect // restored after rotation: keep unsaved edits
         foodMedViewModel.getItemById(taskId) { task ->
             task?.let {
                 state.label = it.label
