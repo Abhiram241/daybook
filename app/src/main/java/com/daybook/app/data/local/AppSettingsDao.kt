@@ -18,6 +18,10 @@ interface AppSettingsDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(settings: AppSettings): Long
 
+    /** First-row creation that can never clobber an existing row (ROOM-ard-1). */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(settings: AppSettings): Long
+
     // Per-field updates: every mutation carries only the column it changes, so concurrent
     // writers on the single id=1 row can't clobber each other's fields (REV-25) and a write
     // from a still-loading screen can't reset the row to defaults (REV-04).
@@ -192,22 +196,6 @@ interface AppSettingsDao {
     // Owner feedback round 2 (2026-09-20) (DB v35) — one setting per data point, replacing the
     // single combined `health_source_activity` setter above (still declared for schema validity —
     // see `AppSettings.healthSourceActivity`'s KDoc — but no longer written by any caller).
-    @Query("UPDATE app_settings SET health_source_steps = :v WHERE id = 1")
-    suspend fun updateHealthSourceSteps(v: String?)
-    @Query("UPDATE app_settings SET health_source_distance = :v WHERE id = 1")
-    suspend fun updateHealthSourceDistance(v: String?)
-    @Query("UPDATE app_settings SET health_source_calories = :v WHERE id = 1")
-    suspend fun updateHealthSourceCalories(v: String?)
-    @Query("UPDATE app_settings SET health_source_heart_rate = :v WHERE id = 1")
-    suspend fun updateHealthSourceHeartRate(v: String?)
-    @Query("UPDATE app_settings SET health_source_spo2 = :v WHERE id = 1")
-    suspend fun updateHealthSourceSpo2(v: String?)
-    @Query("UPDATE app_settings SET health_source_hydration = :v WHERE id = 1")
-    suspend fun updateHealthSourceHydration(v: String?)
-    @Query("UPDATE app_settings SET health_source_weight = :v WHERE id = 1")
-    suspend fun updateHealthSourceWeight(v: String?)
-    @Query("UPDATE app_settings SET health_source_nutrition = :v WHERE id = 1")
-    suspend fun updateHealthSourceNutrition(v: String?)
     @Query("UPDATE app_settings SET activity_source_backfill_done = :v WHERE id = 1")
     suspend fun updateActivitySourceBackfillDone(v: Boolean)
 
@@ -236,10 +224,12 @@ interface AppSettingsDao {
     @Query("UPDATE app_settings SET hydration_task_id = :v WHERE id = 1")
     suspend fun updateHydrationTaskId(v: String?)
 
-    // Cooldown / notification break (DB v39).
-    @Query("UPDATE app_settings SET cooldown_days = :days WHERE id = 1")
-    suspend fun updateCooldownDays(days: Int)
+    // Cooldown / notification break (DB v39, started column v40).
+    /** One statement so a crash can never leave days and until out of step. */
+    @Query("UPDATE app_settings SET cooldown_days = :days, cooldown_started_epoch = :started, cooldown_until_epoch = :until WHERE id = 1")
+    suspend fun startCooldown(days: Int, started: Long, until: Long)
 
-    @Query("UPDATE app_settings SET cooldown_until_epoch = :epochMillis WHERE id = 1")
-    suspend fun updateCooldownUntilEpoch(epochMillis: Long)
+    /** Zeroes the active window (days is only the slider memory and is kept). */
+    @Query("UPDATE app_settings SET cooldown_started_epoch = 0, cooldown_until_epoch = 0 WHERE id = 1")
+    suspend fun clearCooldownWindow()
 }

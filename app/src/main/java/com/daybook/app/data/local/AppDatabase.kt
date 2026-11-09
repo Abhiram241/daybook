@@ -58,7 +58,8 @@ import com.daybook.app.util.enums.Converters
     com.daybook.app.data.model.HydrationDay::class,
     // BEAST_MODE_ROUND_2026-09-16_PLAN.md §S1: one new table + one app_settings column, 100%
     // additive (MIGRATION_31_32). WorkoutSessionPhoto is device-local only — see its own KDoc.
-    com.daybook.app.data.model.WorkoutSessionPhoto::class
+    com.daybook.app.data.model.WorkoutSessionPhoto::class,
+    com.daybook.app.data.model.ItemSnooze::class
     // Build 50 (owner review of the Health tab screenshot): two additive nullable columns, 100%
     // additive (MIGRATION_32_33) — `health_days.activity_source_apps` (item 1 — "which app/device
     // wrote this") and `app_settings.rest_timer_sound_uri` (item 2 — customizable rest-timer tone).
@@ -77,7 +78,11 @@ import com.daybook.app.util.enums.Converters
     // list. Two additive `app_settings` columns (MIGRATION_36_37) — Hydration-as-Intake reminder
     // time/task id. Two additive `workout_session_photos` columns (MIGRATION_37_38) — Firebase
     // Storage backup (cloud_path/cloud_uploaded_at). See SOURCE_PRIORITY_AND_HYDRATION_PLAN.md.
-], version = 39, exportSchema = true)
+    // v39 (notification break): app_settings.cooldown_days + cooldown_until_epoch (MIGRATION_38_39).
+    // v40 (multi-day snooze + perf): app_settings.cooldown_started_epoch, the device-local
+    // item_snoozes table, and four lookup indexes (MIGRATION_39_40). item_snoozes is never in
+    // DATA_TABLES/BackupModel/ContentHash.
+], version = 40, exportSchema = true)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun habitDao(): HabitDao
@@ -97,4 +102,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun aiExclusionDao(): AiExclusionDao
     abstract fun hydrationDao(): HydrationDao
     abstract fun workoutPhotoDao(): WorkoutPhotoDao
+    abstract fun itemSnoozeDao(): ItemSnoozeDao
 }

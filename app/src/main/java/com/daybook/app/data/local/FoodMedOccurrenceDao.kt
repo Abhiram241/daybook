@@ -171,16 +171,16 @@ interface FoodMedOccurrenceDao {
     suspend fun deleteInRangeExcept(from: Long, until: Long, keep: List<String>)
 
     /** v0.5.3 Phase 2 (S17) — see [HabitOccurrenceDao.deletePendingByLocalMonth]; food/med side. */
-    @Query("DELETE FROM food_med_occurrences WHERE substr(local_date, 1, 7) = :monthPrefix AND status = 'PENDING'")
+    @Query("DELETE FROM food_med_occurrences WHERE local_date >= :monthPrefix AND local_date < (:monthPrefix || '.') AND status = 'PENDING'")
     suspend fun deletePendingByLocalMonth(monthPrefix: String)
 
     /** v0.5.3 Phase 3 (S17) — see [HabitOccurrenceDao.deletePendingByLocalMonthBefore]; food/med side. */
-    @Query("DELETE FROM food_med_occurrences WHERE substr(local_date, 1, 7) = :monthPrefix AND status = 'PENDING' AND scheduled_for < :before AND id NOT IN (:keep)")
+    @Query("DELETE FROM food_med_occurrences WHERE local_date >= :monthPrefix AND local_date < (:monthPrefix || '.') AND status = 'PENDING' AND scheduled_for < :before AND id NOT IN (:keep)")
     suspend fun deletePendingByLocalMonthBefore(monthPrefix: String, before: Long, keep: List<String>)
 
     /** LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 6 (S-3) — see
      *  [HabitOccurrenceDao.pendingIdsByLocalMonthBefore]; food/med side. */
-    @Query("SELECT id FROM food_med_occurrences WHERE substr(local_date, 1, 7) = :monthPrefix AND status = 'PENDING' AND scheduled_for < :before")
+    @Query("SELECT id FROM food_med_occurrences WHERE local_date >= :monthPrefix AND local_date < (:monthPrefix || '.') AND status = 'PENDING' AND scheduled_for < :before")
     suspend fun pendingIdsByLocalMonthBefore(monthPrefix: String, before: Long): List<String>
 
     // --- Detail timeline paging (v0.5.3 Phase 3 A4) ---
@@ -199,4 +199,13 @@ interface FoodMedOccurrenceDao {
     /** Full wipe — used only by the backup restore path (L4), inside its transaction. */
     @Query("DELETE FROM food_med_occurrences")
     suspend fun deleteAll()
+
+    /** Notification break sweep (DB v40): PENDING rows of this item scheduled in `[from, to)`.
+     *  Status-only like the 24h stale sweep (no event, no `responded_at`), so a re-run writes nothing. */
+    @Query("UPDATE food_med_occurrences SET status = 'SKIPPED' WHERE task_id = :taskId AND status = 'PENDING' AND scheduled_for >= :from AND scheduled_for < :to")
+    suspend fun skipPendingBetween(taskId: String, from: Long, to: Long)
+
+    /** Alarm-cancel keys of the PENDING rows in `[from, to)`; read BEFORE [skipPendingBetween]. */
+    @Query("SELECT id, notification_id FROM food_med_occurrences WHERE task_id = :taskId AND status = 'PENDING' AND scheduled_for >= :from AND scheduled_for < :to")
+    suspend fun pendingAlarmRefsBetween(taskId: String, from: Long, to: Long): List<PendingAlarmRef>
 }

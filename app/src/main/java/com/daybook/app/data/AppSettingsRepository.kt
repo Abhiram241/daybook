@@ -4,8 +4,11 @@ import android.content.Context
 import com.daybook.app.data.local.AppDatabase
 import com.daybook.app.data.model.AppSettings
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transformLatest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -23,9 +26,7 @@ class AppSettingsRepository @Inject constructor(
     }
 
     private suspend fun ensureRow() {
-        if (database.appSettingsDao().getSettings() == null) {
-            database.appSettingsDao().insert(AppSettings())
-        }
+        database.appSettingsDao().insertIfAbsent(AppSettings())
     }
 
     // Targeted single-column writes — see AppSettingsDao (REV-25 / REV-04).
@@ -160,14 +161,6 @@ class AppSettingsRepository @Inject constructor(
     // Owner feedback round 2 (2026-09-20) (DB v35) — one setting per data point, used by
     // HealthSourcePriority/HealthConnectReader instead of naively summing every contributing app's
     // records. Null = "auto".
-    suspend fun setHealthSourceSteps(v: String?) { ensureRow(); database.appSettingsDao().updateHealthSourceSteps(v) }
-    suspend fun setHealthSourceDistance(v: String?) { ensureRow(); database.appSettingsDao().updateHealthSourceDistance(v) }
-    suspend fun setHealthSourceCalories(v: String?) { ensureRow(); database.appSettingsDao().updateHealthSourceCalories(v) }
-    suspend fun setHealthSourceHeartRate(v: String?) { ensureRow(); database.appSettingsDao().updateHealthSourceHeartRate(v) }
-    suspend fun setHealthSourceSpo2(v: String?) { ensureRow(); database.appSettingsDao().updateHealthSourceSpo2(v) }
-    suspend fun setHealthSourceHydration(v: String?) { ensureRow(); database.appSettingsDao().updateHealthSourceHydration(v) }
-    suspend fun setHealthSourceWeight(v: String?) { ensureRow(); database.appSettingsDao().updateHealthSourceWeight(v) }
-    suspend fun setHealthSourceNutrition(v: String?) { ensureRow(); database.appSettingsDao().updateHealthSourceNutrition(v) }
     suspend fun setActivitySourceBackfillDone(v: Boolean) { ensureRow(); database.appSettingsDao().updateActivitySourceBackfillDone(v) }
 
     // Owner feedback round 3 (2026-09-20) (DB v36) — ranked ordered list per metric. An empty list
@@ -185,28 +178,31 @@ class AppSettingsRepository @Inject constructor(
     suspend fun setHydrationReminderTime(hhmm: String) { ensureRow(); database.appSettingsDao().updateHydrationReminderTime(hhmm) }
     suspend fun setHydrationTaskId(id: String?) { ensureRow(); database.appSettingsDao().updateHydrationTaskId(id) }
 
-    // Cooldown / notification break (DB v39).
+    // Cooldown / notification break (DB v39, started column v40).
+    //
+    // Starting and ending a break is NOT done here: it must also sweep the elapsed slots to
+    // SKIPPED and re-arm every alarm, so it lives in OccurrenceScheduler.startBreak / endBreak.
 
     /**
-     * Starts a notification break: persists [days] as the slider memory and sets
-     * [AppSettings.cooldownUntilEpoch] to `now + days × 86 400 000 ms`.
+     * True while a break is active. Re-emits `false` by itself when the end time is reached, so
+     * the Home banner and the Settings card flip without any other database write.
      */
-    suspend fun startCooldown(days: Int) {
-        ensureRow()
-        val until = System.currentTimeMillis() + days * 86_400_000L
-        database.appSettingsDao().updateCooldownDays(days)
-        database.appSettingsDao().updateCooldownUntilEpoch(until)
-    }
-
-    /** Ends any active break immediately (sets cooldown_until_epoch = 0). */
-    suspend fun clearCooldown() {
-        ensureRow()
-        database.appSettingsDao().updateCooldownUntilEpoch(0L)
-    }
-
-    /** True while a break is currently active. Emits false once the epoch is reached. */
     fun isCooldownActive(): Flow<Boolean> =
-        observeSettings().map { it.cooldownUntilEpoch > System.currentTimeMillis() }
+        cooldownUntilActive().map { it > 0L }.distinctUntilChanged()
+
+    /**
+     * The end time of the active break, or 0 when none is active. Emits 0 at the end time
+     * (virtual-time testable through [nowProvider]).
+     */
+    fun cooldownUntilActive(nowProvider: () -> Long = System::currentTimeMillis): Flow<Long> =
+        observeSettings().map { it.cooldownUntilEpoch }.distinctUntilChanged().transformLatest { until ->
+            val remaining = until - nowProvider()
+            if (until > 0L && remaining > 0L) {
+                emit(until)
+                delay(remaining)
+            }
+            emit(0L)
+        }.distinctUntilChanged()
 
     /** Reactive settings stream — re-emits whenever the single settings row changes. */
     fun observeSettings(): Flow<AppSettings> =
