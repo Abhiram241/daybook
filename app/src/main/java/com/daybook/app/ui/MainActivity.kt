@@ -152,6 +152,7 @@ class MainActivity : FragmentActivity() {
      */
     private val pickedExerciseId = MutableStateFlow<List<String>?>(null)
 
+    @android.annotation.SuppressLint("NewApi") // display read is inside runCatching (API 30+ getter)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // UX overhaul item 4 — pick the Activity window background synchronously (before

@@ -18,7 +18,7 @@ package com.daybook.app.data.workout
  */
 object CsvReader {
 
-    private const val BOM = '﻿'
+    private const val BOM = '\uFEFF'
 
     fun parse(text: String): List<Map<String, String>> {
         val rows = parseRows(text)
