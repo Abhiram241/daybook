@@ -178,8 +178,22 @@ class OpenAiCompatibleProvider(
                 .readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
                 .callTimeout(120, TimeUnit.SECONDS)
-                .followRedirects(false)
+                // L-7: allow same-host redirects only (trailing slash etc.); a cross-host hop could
+                // carry custom auth headers (e.g. x-goog-api-key) to a foreign host, so it is refused.
+                .followRedirects(true)
                 .followSslRedirects(false)
+                .addNetworkInterceptor { chain ->
+                    val response = chain.proceed(chain.request())
+                    if (response.isRedirect) {
+                        val target = response.header("Location")
+                            ?.let { response.request.url.resolve(it) }
+                        if (target == null || target.host != response.request.url.host) {
+                            response.close()
+                            throw IOException("Refused cross-host redirect")
+                        }
+                    }
+                    response
+                }
                 .build()
         }
 

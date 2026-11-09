@@ -161,7 +161,7 @@ class AccountViewModel @Inject constructor(
             _form.update {
                 it.copy(
                     message = "Couldn't save your latest changes. Connect and retry, or sign out anyway " +
-                        "(unsaved changes are kept in a recovery file).",
+                        "(unsynced changes will be lost).",
                     signOutNeedsForce = true
                 )
             }
@@ -181,6 +181,10 @@ class AccountViewModel @Inject constructor(
             // F-001/F-009: suppress the sign-out wipe the auth delete will trigger; the ViewModel
             // owns the wipe decision (alsoEraseLocal) below.
             cloudSync.beginAccountDelete()
+            // L2: if this coroutine is cancelled before the auth delete succeeds, the in-progress
+            // flag must not stay set (it would make the next genuine sign-out skip the wipe).
+            var authDeleted = false
+            try {
             val remoteDeleted = runCatching { cloudSync.deleteRemoteDoc() }.getOrDefault(false)
             if (!remoteDeleted) {
                 cloudSync.endAccountDelete(success = false)
@@ -195,7 +199,7 @@ class AccountViewModel @Inject constructor(
                     outcome = authRepository.deleteAccount()
                 }
             }
-            if (outcome != AuthOutcome.Success) cloudSync.endAccountDeleteKeepPause()
+            if (outcome != AuthOutcome.Success) cloudSync.endAccountDeleteKeepPause() else authDeleted = true
             when (val o = outcome) {
                 AuthOutcome.Success -> {
                     // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 11 (S-5): was this ViewModel's own
@@ -222,6 +226,9 @@ class AccountViewModel @Inject constructor(
                             }
                         )
                     }
+            }
+            } finally {
+                if (!authDeleted) cloudSync.endAccountDeleteKeepPause()
             }
         }
     }

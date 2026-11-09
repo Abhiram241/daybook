@@ -32,11 +32,13 @@ class SyncStateStore @Inject constructor(@ApplicationContext private val ctx: Co
     init {
         runCatching {
             val marker = java.io.File(ctx.noBackupFilesDir, "sync_install.marker")
-            if (shouldRegenSyncIdentity(marker.exists())) {
+            // M1: the Room DB file already existing means this is an upgrade of a live install.
+            val dbExists = ctx.getDatabasePath("daybook_database").exists()
+            if (shouldRegenSyncIdentity(marker.exists(), dbExists)) {
                 prefs.edit().remove(KEY_DEVICE_ID).apply()
                 reset()
-                marker.createNewFile()
             }
+            if (!marker.exists()) marker.createNewFile()
         }
     }
 

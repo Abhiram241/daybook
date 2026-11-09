@@ -127,8 +127,19 @@ class ExportImportRepository @Inject constructor(
      *  file is missing (a prior cleanup bug, external deletion) is skipped rather than failing
      *  the whole export — the user's actual data (habits/workouts/etc.) must never be held
      *  hostage by a photo file that no longer exists. */
-    private suspend fun exportWorkoutPhotoBlobs(): List<com.daybook.app.data.backup.WorkoutPhotoBlob> =
-        database.workoutPhotoDao().getAll().mapNotNull { photo ->
+    private suspend fun exportWorkoutPhotoBlobs(): List<com.daybook.app.data.backup.WorkoutPhotoBlob> {
+        // M-1: keep the file importable. Photos are embedded as base64; newest photos are kept
+        // within EXPORT_PHOTO_BUDGET_BYTES and older ones are left out (they stay in cloud Storage).
+        val all = database.workoutPhotoDao().getAll().sortedByDescending { it.createdAt }
+        val keep = selectPhotosWithinBudget(
+            all.map { runCatching { java.io.File(it.filePath).length() }.getOrDefault(0L) },
+            EXPORT_PHOTO_BUDGET_BYTES
+        )
+        lastExportPhotosSkipped = all.size - keep.size
+        if (lastExportPhotosSkipped > 0) {
+            android.util.Log.w("ExportImport", "export: $lastExportPhotosSkipped older photo(s) left out to stay under the import cap")
+        }
+        return keep.map { all[it] }.mapNotNull { photo ->
             runCatching {
                 val bytes = java.io.File(photo.filePath).readBytes()
                 com.daybook.app.data.backup.WorkoutPhotoBlob(
@@ -140,6 +151,11 @@ class ExportImportRepository @Inject constructor(
                 )
             }.getOrNull()
         }
+    }
+
+    /** M-1: number of photos the most recent full export left out to stay under the import cap (UI may warn). */
+    @Volatile var lastExportPhotosSkipped: Int = 0
+        private set
 
     /**
      * v0.5.3 Phase 6 (D2): the same [DaybookBackup] builder as [exportBackup], but with `days`
@@ -273,6 +289,7 @@ class ExportImportRepository @Inject constructor(
             database.withTransaction {
                 // ROOM-06: table list lives in DataTables (BEAST_IMPORT_REPLACE). Photo rows go with
                 // their sessions; FILES are reclaimed by WorkoutPhotoStore.sweepOrphans.
+                val keptStretches = snapshotStretchesIfNoneImported(stretchRestored, stretchRuns)
                 com.daybook.app.data.local.DataTables.clear(database, com.daybook.app.data.local.DataTables.Scope.BEAST_IMPORT_REPLACE)
 
                 if (customExercises.isNotEmpty()) database.exerciseDao().insertAll(customExercises)
@@ -284,7 +301,8 @@ class ExportImportRepository @Inject constructor(
                 if (healthDays.isNotEmpty()) database.healthDao().upsertDays(healthDays)
                 if (healthSessions.isNotEmpty()) database.healthDao().upsertSessions(healthSessions)
                 if (healthWeightReadings.isNotEmpty()) database.healthDao().upsertWeightReadings(healthWeightReadings)
-                writeStretches(stretchRestored, stretchRuns)
+                if (keptStretches != null) writeStretches(keptStretches.first, keptStretches.second)
+                else writeStretches(stretchRestored, stretchRuns)
             }
             ImportResult(
                 success = true,
@@ -804,6 +822,7 @@ class ExportImportRepository @Inject constructor(
 
             database.withTransaction {
                 // ROOM-06/07: table list lives in DataTables (FULL_IMPORT_REPLACE; also clears ai_exclusions).
+                val keptStretches = snapshotStretchesIfNoneImported(stretchRestored, stretchRuns)
                 com.daybook.app.data.local.DataTables.clear(database, com.daybook.app.data.local.DataTables.Scope.FULL_IMPORT_REPLACE)
 
                 if (habits.isNotEmpty()) database.habitDao().insertAll(*habits.toTypedArray())
@@ -827,7 +846,8 @@ class ExportImportRepository @Inject constructor(
                 if (healthWeightReadings.isNotEmpty()) database.healthDao().upsertWeightReadings(healthWeightReadings)
                 if (aiSummaries.isNotEmpty()) database.dailyReportAiSummaryDao().upsertAll(aiSummaries)
                 if (hydrationDays.isNotEmpty()) database.hydrationDao().upsertAll(hydrationDays)
-                writeStretches(stretchRestored, stretchRuns)
+                if (keptStretches != null) writeStretches(keptStretches.first, keptStretches.second)
+                else writeStretches(stretchRestored, stretchRuns)
                 if (workoutPhotos.isNotEmpty()) database.workoutPhotoDao().insertAll(workoutPhotos)
             }
 
@@ -844,6 +864,17 @@ class ExportImportRepository @Inject constructor(
             // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 16 (C-7).
             ImportResult(success = false, message = friendlyImportError(e, "Invalid backup file"))
         }
+    }
+
+    /** L4: caller holds the transaction. Local stretch data to re-write after the clear, or null. */
+    private suspend fun snapshotStretchesIfNoneImported(
+        r: StretchBackupMapper.Restored, runs: List<com.daybook.app.data.model.StretchRun>
+    ): Pair<StretchBackupMapper.Restored, List<com.daybook.app.data.model.StretchRun>>? {
+        if (!StretchMerge.preserveStretchesOnImport(r, runs.size)) return null
+        val dao = database.stretchDao()
+        return StretchBackupMapper.Restored(
+            dao.getStretches(), dao.getRoutines(), dao.getAllItems(), dao.getTombstones()
+        ) to dao.getAllRuns()
     }
 
     /** Caller holds the transaction. Replace-style write used by the full and Beast imports. */
@@ -1198,7 +1229,10 @@ class ExportImportRepository @Inject constructor(
                 // S5: stretch runs ride in the month payload. Keep-local-if-not-named: only upsert
                 // (REPLACE by id) the runs the payload names; a run that exists solely here (maybe
                 // unpushed) is never touched.
-                val incomingRuns = StretchBackupMapper.runsFromDays(days)
+                // M3: runs deleted on any device (tombstone) must not come back from a month doc.
+                val incomingRuns = StretchMerge.filterLiveRuns(
+                    StretchBackupMapper.runsFromDays(days), { it.id }, database.stretchDao().getTombstones()
+                )
                 if (incomingRuns.isNotEmpty()) database.stretchDao().upsertRuns(incomingRuns)
             }
             ImportResult(success = true, message = "$monthKey: ${days.size} days")
@@ -1418,6 +1452,8 @@ class ExportImportRepository @Inject constructor(
         )
         val remote = StretchBackupMapper.fromDefs(defs)
         val merged = StretchMerge.merge(local, remote, nowMs)
+        // M3: apply run deletions made on another device (also covers a month doc that arrived first).
+        StretchMerge.deadRunIds(merged.tombstones).forEach { dao.deleteRun(it) }
         if (StretchMerge.sameState(local, merged)) return
 
         val localS = local.stretches.associateBy { it.id }
@@ -1895,3 +1931,22 @@ internal fun mergeDefinitionIds(
 
 /** F-002: eviction never deletes workout photo rows (rows reattach on re-hydrate). Pure guard. */
 internal fun photoRowsToDeleteOnEviction(@Suppress("UNUSED_PARAMETER") sessionIds: List<String>): List<String> = emptyList()
+
+/** M-1: base64 photo payload budget, leaving headroom under the 48 MiB import cap for the rest of the JSON. */
+internal const val EXPORT_PHOTO_BUDGET_BYTES: Long = 40L * 1024 * 1024
+
+/**
+ * M-1: given raw photo file sizes in priority order (newest first), returns the indices that fit
+ * within [budgetBytes] once base64-encoded (4 bytes per 3, rounded up). A photo that does not fit is
+ * skipped but smaller later ones may still be kept; zero-size entries (missing files) are kept
+ * so the best-effort read decides them.
+ */
+internal fun selectPhotosWithinBudget(sizes: List<Long>, budgetBytes: Long): List<Int> {
+    var used = 0L
+    val keep = ArrayList<Int>()
+    sizes.forEachIndexed { i, raw ->
+        val b64 = (raw + 2) / 3 * 4
+        if (used + b64 <= budgetBytes) { used += b64; keep += i }
+    }
+    return keep
+}

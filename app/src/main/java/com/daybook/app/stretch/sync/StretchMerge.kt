@@ -25,6 +25,37 @@ object StretchMerge {
     const val TOMBSTONE_TTL_MS = TOMBSTONE_TTL_DAYS * 24L * 60L * 60L * 1000L
     private const val STARTER_PREFIX = "starter-"
 
+    /**
+     * M3: run deletions travel as tombstones with kind STRETCH and id "run:<runId>". This needs no
+     * Definitions format change (the existing deletedStretchIds list carries them; older clients
+     * ignore ids that match no stretch) and an empty list stays byte-identical.
+     */
+    const val RUN_TOMBSTONE_PREFIX = "run:"
+
+    fun runTombstoneId(runId: String): String = RUN_TOMBSTONE_PREFIX + runId
+
+    /** Run ids that have been deleted (runs are immutable, so any tombstone wins). */
+    fun deadRunIds(tombstones: List<StretchTombstone>): Set<String> =
+        tombstones.asSequence()
+            .filter { it.kind == StretchTombstone.KIND_STRETCH && it.id.startsWith(RUN_TOMBSTONE_PREFIX) }
+            .map { it.id.removePrefix(RUN_TOMBSTONE_PREFIX) }
+            .toHashSet()
+
+    /**
+     * L4: a full/Beast import replaces every table, but a file with NO stretch data at all (an
+     * older export) must not wipe the user's stretches, routines, runs or tombstones, and the
+     * starter seed flag stays set so nothing is re-seeded. Returns true to keep the local data.
+     */
+    fun preserveStretchesOnImport(restored: StretchSnapshot, runCount: Int): Boolean =
+        restored.stretches.isEmpty() && restored.routines.isEmpty() &&
+            restored.items.isEmpty() && restored.tombstones.isEmpty() && runCount == 0
+
+    /** Drop incoming runs that a tombstone says were deleted. */
+    fun <T> filterLiveRuns(runs: List<T>, idOf: (T) -> String, tombstones: List<StretchTombstone>): List<T> {
+        val dead = deadRunIds(tombstones)
+        return if (dead.isEmpty()) runs else runs.filterNot { idOf(it) in dead }
+    }
+
     fun isExpired(t: StretchTombstone, nowMs: Long): Boolean =
         !t.id.startsWith(STARTER_PREFIX) && nowMs - t.deletedAt > TOMBSTONE_TTL_MS
 
