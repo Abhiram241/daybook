@@ -71,14 +71,14 @@ class ProfilePhotoStore @Inject constructor(
         val bytes = try {
             context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
         } catch (t: Throwable) {
-            Log.w(TAG, "save: reading $uri failed", t)
+            Log.w(TAG, "save: reading source failed", t)
             null
         }
         if (bytes == null || bytes.isEmpty()) {
-            Log.w(TAG, "save: no bytes read for $uri")
+            Log.w(TAG, "save: no bytes read")
             throw java.io.IOException("Cannot read $uri")
         }
-        Log.i(TAG, "save: read ${bytes.size} bytes from $uri")
+        Log.i(TAG, "save: read ${bytes.size} bytes")
         persist(bytes, source = uri.toString())
     }
 
@@ -101,7 +101,7 @@ class ProfilePhotoStore @Inject constructor(
             val scaled = try {
                 scaleToMaxEdge(bitmap)
             } catch (t: Throwable) {
-                Log.w(TAG, "save: scale failed for $source", t)
+                Log.w(TAG, "save: scale failed", t)
                 bitmap
             }
             try {
@@ -114,7 +114,7 @@ class ProfilePhotoStore @Inject constructor(
             // Last resort: every decode path failed — persist the original bytes and let Coil
             // decode them at render time (it handles formats BitmapFactory can't). The `.jpg`
             // name is cosmetic; Coil sniffs the content, and Avatar only checks the file exists.
-            Log.w(TAG, "save: all decode paths failed for $source, writing ${bytes.size} raw bytes")
+            Log.w(TAG, "save: all decode paths failed, writing ${bytes.size} raw bytes")
             target.outputStream().use { it.write(bytes) }
         }
 

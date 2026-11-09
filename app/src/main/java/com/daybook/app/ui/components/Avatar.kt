@@ -88,7 +88,7 @@ fun Avatar(
                 contentScale = ContentScale.Crop,
                 onLoading = {},
                 onSuccess = {},
-                onError = { Log.w("Avatar", "coil failed for $photoPath", it.result.throwable) },
+                onError = { Log.w("Avatar", "coil failed", it.result.throwable) },
                 modifier = Modifier.size(size).clip(CircleShape)
             )
         } else {

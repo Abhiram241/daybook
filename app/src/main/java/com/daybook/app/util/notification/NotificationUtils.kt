@@ -409,6 +409,7 @@ class NotificationUtils @Inject constructor(
             .setAutoCancel(true)
             .addAction(R.drawable.ic_snooze, "Snooze", batchActionIntent(NotificationActionReceiver.ACTION_BATCH_SNOOZE))
             .addAction(R.drawable.ic_complete, "Done", batchActionIntent(NotificationActionReceiver.ACTION_BATCH_DONE))
+            .hideNamesOnLockScreen(CHANNEL_HABITS, R.drawable.ic_notif_habit)
             .build()
         notify(BATCH_NOTIFICATION_ID, n)
     }
@@ -444,6 +445,21 @@ class NotificationUtils @Inject constructor(
         null -> R.drawable.ic_notification
     }
 
+    /**
+     * F-027 / MA-ma-2: when "Hide names on lock screen" is on (default), the lock-screen version
+     * is a generic "Daybook / Reminder" card. Per-notification only: existing channels' lock-screen
+     * visibility cannot be changed after creation, and this adds no new channels.
+     */
+    private fun NotificationCompat.Builder.hideNamesOnLockScreen(channelId: String, icon: Int): NotificationCompat.Builder {
+        if (!com.daybook.app.data.PrivacyPrefs.readHideNamesOnLockScreen(context)) return this
+        val pub = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(icon)
+            .setContentTitle("Daybook")
+            .setContentText("Reminder")
+            .build()
+        return setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(pub)
+    }
+
     /** @return whether the notification was actually posted (Phase 7, N-2) — see [notify]. */
     fun showHabitNotification(occurrence: HabitOccurrence, habitTitle: String, promptMessage: String? = null): Boolean {
         val n = NotificationCompat.Builder(context, CHANNEL_HABITS)
@@ -467,6 +483,7 @@ class NotificationUtils @Inject constructor(
                 actionIntent(occurrence.id, occurrence.notificationId, NotificationActionReceiver.ACTION_SNOOZE, isHabit = true))
             .addAction(R.drawable.ic_complete, "Complete",
                 actionIntent(occurrence.id, occurrence.notificationId, NotificationActionReceiver.ACTION_COMPLETE, isHabit = true))
+            .hideNamesOnLockScreen(CHANNEL_HABITS, R.drawable.ic_notif_habit)
             .build()
         return notify(occurrence.notificationId, n)
     }
@@ -496,6 +513,7 @@ class NotificationUtils @Inject constructor(
                 actionIntent(occurrence.id, occurrence.notificationId, NotificationActionReceiver.ACTION_SKIP, isHabit = true))
             .addAction(R.drawable.ic_snooze, "Snooze",
                 actionIntent(occurrence.id, occurrence.notificationId, NotificationActionReceiver.ACTION_SNOOZE, isHabit = true))
+            .hideNamesOnLockScreen(CHANNEL_HABITS, R.drawable.ic_notif_habit)
             .build()
         return notify(occurrence.notificationId, n)
     }
@@ -553,6 +571,7 @@ class NotificationUtils @Inject constructor(
             ).addRemoteInput(replyInput).setAllowGeneratedReplies(false).build()
             builder.addAction(replyAction)
         }
+        builder.hideNamesOnLockScreen(CHANNEL_FOOD_MED, smallIconFor(type))
         return notify(occurrence.notificationId, builder.build())
     }
 
@@ -639,6 +658,7 @@ class NotificationUtils @Inject constructor(
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setTimeoutAfter(3_000)
+            .hideNamesOnLockScreen(CHANNEL_FOOD_MED, R.drawable.ic_notification)
             .build()
         notify(notificationId, n)
     }
@@ -658,6 +678,7 @@ class NotificationUtils @Inject constructor(
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(contentIntent(occurrenceId, notificationId, isHabit = false))
             .setAutoCancel(true)
+            .hideNamesOnLockScreen(CHANNEL_FOOD_MED, R.drawable.ic_notification)
             .build()
         notify(notificationId, n)
     }
@@ -677,6 +698,7 @@ class NotificationUtils @Inject constructor(
             .setContentIntent(contentIntent(occurrenceId, notificationId, isHabit = false))
             .setAutoCancel(true)
             .setTimeoutAfter(5_000)
+            .hideNamesOnLockScreen(CHANNEL_FOOD_MED, R.drawable.ic_notification)
             .build()
         notify(notificationId, n)
     }

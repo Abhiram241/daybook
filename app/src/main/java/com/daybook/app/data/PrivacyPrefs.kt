@@ -18,6 +18,11 @@ class PrivacyPrefs @Inject constructor(@ApplicationContext private val context: 
         get() = prefs.getBoolean(KEY_AI_CONSENT, false)
         set(v) { prefs.edit().putBoolean(KEY_AI_CONSENT, v).apply() }
 
+    /** Set when the Settings "Fix" button has already shown the system notification dialog once. */
+    var notifPermissionRequested: Boolean
+        get() = prefs.getBoolean(KEY_NOTIF_ASKED, false)
+        set(v) { prefs.edit().putBoolean(KEY_NOTIF_ASKED, v).apply() }
+
     var hideNamesOnLockScreen: Boolean
         get() = readHideNamesOnLockScreen(context)
         set(v) { prefs.edit().putBoolean(KEY_HIDE_NAMES, v).apply() }
@@ -25,6 +30,7 @@ class PrivacyPrefs @Inject constructor(@ApplicationContext private val context: 
     companion object {
         const val FILE = "privacy_prefs"
         private const val KEY_AI_CONSENT = "aiConsentAccepted"
+        private const val KEY_NOTIF_ASKED = "notifPermissionRequested"
         private const val KEY_HIDE_NAMES = "hideNamesOnLockScreen"
 
         /** Static read for code without DI (NotificationUtils). Default ON (owner decision D3). */
