@@ -14,6 +14,7 @@ import com.daybook.app.data.backup.IntakeLog
 import com.daybook.app.data.backup.IntakeReminderDef
 import com.daybook.app.data.backup.ExerciseDef
 import com.daybook.app.data.backup.RoutineDef
+import com.daybook.app.data.backup.StretchBackupMapper
 import com.daybook.app.data.backup.RoutineExerciseDef
 import com.daybook.app.data.backup.WorkoutLog
 import com.daybook.app.data.backup.WorkoutExerciseLog
@@ -183,7 +184,7 @@ class ExportImportRepository @Inject constructor(
                 customCategories = emptyList(), customPrompts = emptyList()
             ),
             days = full.days
-                .filter { it.workouts.isNotEmpty() || it.health != null }
+                .filter { it.workouts.isNotEmpty() || it.health != null || it.stretchRuns.isNotEmpty() }
                 // DAILY_REPORT_PLAN.md §3.6 — the AI summary is a main-app Daybook artifact, not a
                 // workout/health one; it never travels in the Beast Mode file.
                 .map { it.copy(habitLogs = emptyList(), intakeLogs = emptyList(), aiSummary = null, hydrationMl = null) }
@@ -200,8 +201,12 @@ class ExportImportRepository @Inject constructor(
         val full = exportBackup()
         return full.copy(
             meta = full.meta.copy(kind = BackupMeta.KIND_DAYBOOK),
-            definitions = full.definitions.copy(customExercises = emptyList(), routines = emptyList()),
-            days = full.days.map { it.copy(workouts = emptyList(), health = null) }
+            definitions = full.definitions.copy(
+                customExercises = emptyList(), routines = emptyList(),
+                stretches = emptyList(), stretchRoutines = emptyList(),
+                deletedStretchIds = emptyList(), deletedStretchRoutineIds = emptyList()
+            ),
+            days = full.days.map { it.copy(workouts = emptyList(), health = null, stretchRuns = emptyList()) }
         )
     }
 
@@ -261,6 +266,8 @@ class ExportImportRepository @Inject constructor(
             val routineExercises = backup.definitions.routines.flatMap { it.toChildEntities() }
             val (workoutSessions, workoutExercises, workoutSets) = mapDaysToWorkouts(backup.days)
             val (healthDays, healthSessions, healthWeightReadings) = mapDaysToHealth(backup.days)
+            val stretchRestored = StretchBackupMapper.fromDefs(backup.definitions)
+            val stretchRuns = StretchBackupMapper.runsFromDays(backup.days)
 
             database.withTransaction {
                 // ROOM-06: table list lives in DataTables (BEAST_IMPORT_REPLACE). Photo rows go with
@@ -276,6 +283,7 @@ class ExportImportRepository @Inject constructor(
                 if (healthDays.isNotEmpty()) database.healthDao().upsertDays(healthDays)
                 if (healthSessions.isNotEmpty()) database.healthDao().upsertSessions(healthSessions)
                 if (healthWeightReadings.isNotEmpty()) database.healthDao().upsertWeightReadings(healthWeightReadings)
+                writeStretches(stretchRestored, stretchRuns)
             }
             ImportResult(
                 success = true,
@@ -318,6 +326,12 @@ class ExportImportRepository @Inject constructor(
             .flatMap { database.routineDao().getRoutineExercisesForRoutines(it) }
             .groupBy { it.routineId }
         val workoutByDate = exportWorkoutsByLocalDate()
+        // v41 Stretches: definitions (+ tombstones) and runs grouped by local_date.
+        val stretchDefs = StretchBackupMapper.toDefs(
+            database.stretchDao().getStretches(), database.stretchDao().getRoutines(),
+            database.stretchDao().getAllItems(), database.stretchDao().getTombstones()
+        )
+        val stretchRunsByDate = StretchBackupMapper.runsByDate(database.stretchDao().getAllRuns())
         // B5 (§7.5.0) — health has no definitions; per-day aggregates + that day's sessions only.
         val healthByDate = exportHealthByLocalDate()
         // DAILY_REPORT_PLAN.md §3.6 — at most one cached AI summary per day, no definitions either.
@@ -380,7 +394,7 @@ class ExportImportRepository @Inject constructor(
 
         // ISO "yyyy-MM-dd" strings sort chronologically as plain text. A4/B5: a day with ONLY a
         // workout or ONLY health data must still appear, so both keys join the union.
-        val days = (habitByDate.keys + intakeByDate.keys + workoutByDate.keys + healthByDate.keys + aiSummaryByDate.keys + hydrationByDate.keys)
+        val days = (habitByDate.keys + intakeByDate.keys + workoutByDate.keys + healthByDate.keys + aiSummaryByDate.keys + hydrationByDate.keys + stretchRunsByDate.keys)
             .sorted().map { date ->
             DayEntry(
                 date = date,
@@ -389,7 +403,8 @@ class ExportImportRepository @Inject constructor(
                 workouts = workoutByDate[date].orEmpty(),
                 health = healthByDate[date],
                 aiSummary = aiSummaryByDate[date],
-                hydrationMl = hydrationByDate[date]
+                hydrationMl = hydrationByDate[date],
+                stretchRuns = stretchRunsByDate[date].orEmpty()
             )
         }
 
@@ -465,7 +480,11 @@ class ExportImportRepository @Inject constructor(
                             )
                         }
                     )
-                }
+                },
+                stretches = stretchDefs.stretches,
+                stretchRoutines = stretchDefs.routines,
+                deletedStretchIds = stretchDefs.deletedStretchIds,
+                deletedStretchRoutineIds = stretchDefs.deletedRoutineIds
             ),
             days = days
         )
@@ -764,6 +783,8 @@ class ExportImportRepository @Inject constructor(
             // DAILY_REPORT_PLAN.md §3.6 — full-replace also covers the cached AI summaries.
             val aiSummaries = mapDaysToAiSummary(backup.days)
             val hydrationDays = mapDaysToHydration(backup.days)
+            val stretchRestored = StretchBackupMapper.fromDefs(backup.definitions)
+            val stretchRuns = StretchBackupMapper.runsFromDays(backup.days)
             // Item 12 — decode + write every photo's bytes to a fresh file BEFORE the transaction
             // (disk I/O has no business holding a database write lock, same rule every other
             // photo-cleanup path in this file follows). Best-effort per photo: a blob that fails
@@ -804,6 +825,7 @@ class ExportImportRepository @Inject constructor(
                 if (healthWeightReadings.isNotEmpty()) database.healthDao().upsertWeightReadings(healthWeightReadings)
                 if (aiSummaries.isNotEmpty()) database.dailyReportAiSummaryDao().upsertAll(aiSummaries)
                 if (hydrationDays.isNotEmpty()) database.hydrationDao().upsertAll(hydrationDays)
+                writeStretches(stretchRestored, stretchRuns)
                 if (workoutPhotos.isNotEmpty()) database.workoutPhotoDao().insertAll(workoutPhotos)
             }
 
@@ -819,6 +841,34 @@ class ExportImportRepository @Inject constructor(
         } catch (e: Exception) {
             // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 16 (C-7).
             ImportResult(success = false, message = friendlyImportError(e, "Invalid backup file"))
+        }
+    }
+
+    /** Caller holds the transaction. Replace-style write used by the full and Beast imports. */
+    private suspend fun writeStretches(r: StretchBackupMapper.Restored, runs: List<com.daybook.app.data.model.StretchRun>) {
+        val dao = database.stretchDao()
+        if (r.stretches.isNotEmpty()) dao.upsertStretches(r.stretches)
+        if (r.routines.isNotEmpty()) dao.upsertRoutines(r.routines)
+        if (r.items.isNotEmpty()) dao.upsertItems(r.items)
+        if (r.tombstones.isNotEmpty()) dao.upsertTombstones(r.tombstones)
+        if (runs.isNotEmpty()) dao.upsertRuns(runs)
+    }
+
+    /** Range-file import: inserts only ids the device does not have; never deletes or overwrites. */
+    private suspend fun importStretchesAdditive(backup: DaybookBackup) {
+        val r = StretchBackupMapper.fromDefs(backup.definitions)
+        val runs = StretchBackupMapper.runsFromDays(backup.days)
+        if (r.stretches.isEmpty() && r.routines.isEmpty() && r.tombstones.isEmpty() && runs.isEmpty()) return
+        database.withTransaction {
+            val dao = database.stretchDao()
+            val dead = dao.tombstoneIds().toHashSet()
+            val haveRoutines = dao.getRoutines().mapTo(HashSet()) { it.id }
+            val newRoutines = r.routines.filter { it.id !in haveRoutines && it.id !in dead }
+            val newRoutineIds = newRoutines.mapTo(HashSet()) { it.id }
+            dao.insertStretchesIgnore(r.stretches.filter { it.id !in dead })
+            dao.insertRoutinesIgnore(newRoutines)
+            dao.insertItemsIgnore(r.items.filter { it.routineId in newRoutineIds })
+            if (runs.isNotEmpty()) dao.upsertRuns(runs)
         }
     }
 
@@ -849,6 +899,8 @@ class ExportImportRepository @Inject constructor(
                 exercisesAndRoutinesAuthoritative(backup.meta, backup.definitions)
             )
             if (!defsResult.success) return defsResult
+            // v41: additive only (a range file never prunes stretches; S5 owns the real merge).
+            importStretchesAdditive(backup)
             val byMonth = com.daybook.app.data.sync.MonthPartitioner.partition(backup.days)
             for ((monthKey, days) in byMonth) {
                 val r = importMonth(monthKey, days)

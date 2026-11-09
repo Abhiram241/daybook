@@ -1995,6 +1995,47 @@ class MigrationTest {
         helper.runMigrationsAndValidate(TEST_DB, 40, true, *ALL_MIGRATIONS.drop(1).toTypedArray())
     }
 
+    // -------------------------------------------------- v40 -> v41 (Beast Mode Stretches)
+
+    @Test
+    @Throws(IOException::class)
+    fun migrate40To41_createsStretchTablesWithDefaults() {
+        helper.createDatabase(TEST_DB, 40).apply {
+            execSQL("UPDATE app_settings SET user_name = 'Alex' WHERE id = 1")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(TEST_DB, 41, true, MIGRATION_40_41)
+        db.query("SELECT user_name FROM app_settings WHERE id = 1").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("Alex", c.getString(0))
+        }
+        db.execSQL("INSERT INTO stretches (id, name, duration_seconds, created_at, updated_at) VALUES ('s1', 'Neck', 30, 1, 2)")
+        db.query("SELECT is_starter, repeats, notes FROM stretches WHERE id = 's1'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(0, c.getInt(0))
+            assertTrue(c.isNull(1))
+            assertTrue(c.isNull(2))
+        }
+        db.execSQL("INSERT INTO stretch_routines (id, name, created_at, updated_at) VALUES ('r1', 'Quick', 1, 2)")
+        db.query("SELECT prep_seconds FROM stretch_routines WHERE id = 'r1'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(5, c.getInt(0))
+        }
+        db.execSQL("INSERT INTO stretch_routine_items (id, routine_id, stretch_id, order_index) VALUES ('i1', 'r1', 's1', 0)")
+        db.execSQL("INSERT INTO stretch_runs (id, local_date, started_at, ended_at, routine_name, status, total_stretches, completed_stretches, planned_seconds, active_seconds, created_at) VALUES ('u1', '2026-01-01', 1, 2, 'Quick', 'COMPLETED', 6, 6, 180, 200, 3)")
+        db.execSQL("INSERT INTO stretch_tombstones (id, kind, deleted_at) VALUES ('s9', 'STRETCH', 5)")
+        db.query("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('index_stretch_routine_items_routine_id_order_index', 'index_stretch_routine_items_stretch_id', 'index_stretch_runs_local_date')").use { c ->
+            assertEquals(3, c.count)
+        }
+    }
+
+    @Test
+    @Throws(IOException::class)
+    fun migrateAll_3To41() {
+        helper.createDatabase(TEST_DB, 3).close()
+        helper.runMigrationsAndValidate(TEST_DB, 41, true, *ALL_MIGRATIONS.drop(1).toTypedArray())
+    }
+
     @Test
     @Throws(IOException::class)
     fun migrateAll_3To8() {

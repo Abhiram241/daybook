@@ -47,6 +47,8 @@ class DataTablesRegistryTest {
                 "exercises", "workout_sessions", "workout_exercises", "workout_sets",
                 "workout_session_photos", "workout_routines", "workout_routine_exercises",
                 "health_days", "health_sessions", "health_weight_readings",
+                // v41: stretches are Beast Mode data.
+                "stretches", "stretch_routines", "stretch_routine_items", "stretch_runs", "stretch_tombstones",
             ),
             beast,
         )
@@ -60,8 +62,20 @@ class DataTablesRegistryTest {
             "workout_exercises", "workout_sets", "workout_routines", "workout_routine_exercises",
             "health_days", "health_sessions", "health_weight_readings", "daily_report_ai_summaries",
             "app_settings", "ai_exclusions", "hydration_days",
+            "stretches", "stretch_routines", "stretch_routine_items", "stretch_runs", "stretch_tombstones",
         )
         assertEquals(expected, DataTables.observedNames.toSet())
         assertTrue("workout_session_photos stays unobserved", "workout_session_photos" !in DataTables.observedNames)
+    }
+
+    @Test
+    fun stretchTablesAreSyncObservedAndInEveryReplaceScope() {
+        val stretchTables = setOf("stretches", "stretch_routines", "stretch_routine_items", "stretch_runs", "stretch_tombstones")
+        val specs = DataTables.ALL.filter { it.table in stretchTables }
+        assertEquals(stretchTables, specs.map { it.table }.toSet())
+        specs.forEach {
+            assertTrue("${it.table} observed", it.observed)
+            assertEquals("${it.table} scopes", DataTables.Scope.entries.toSet(), it.scopes)
+        }
     }
 }

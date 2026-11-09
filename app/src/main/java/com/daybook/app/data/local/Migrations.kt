@@ -1051,6 +1051,39 @@ val MIGRATION_39_40 = object : Migration(39, 40) {
 }
 
 /**
+ * v41 (Beast Mode Stretches): five additive tables and their indexes. SQL is byte-identical to the
+ * `createSql` in schemas/.../41.json. stretch_tombstones ships now so S5 (sync) needs no second bump.
+ */
+val MIGRATION_40_41 = object : Migration(40, 41) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `stretches` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `duration_seconds` INTEGER NOT NULL, `repeats` TEXT, `notes` TEXT, `is_starter` INTEGER NOT NULL DEFAULT 0, `created_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `stretch_routines` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `prep_seconds` INTEGER NOT NULL DEFAULT 5, `created_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `stretch_routine_items` (`id` TEXT NOT NULL, `routine_id` TEXT NOT NULL, `stretch_id` TEXT NOT NULL, `order_index` INTEGER NOT NULL, `prep_override_seconds` INTEGER, PRIMARY KEY(`id`))"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_stretch_routine_items_routine_id_order_index` ON `stretch_routine_items` (`routine_id`, `order_index`)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_stretch_routine_items_stretch_id` ON `stretch_routine_items` (`stretch_id`)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `stretch_runs` (`id` TEXT NOT NULL, `local_date` TEXT NOT NULL, `started_at` INTEGER NOT NULL, `ended_at` INTEGER NOT NULL, `routine_id` TEXT, `routine_name` TEXT NOT NULL, `status` TEXT NOT NULL, `total_stretches` INTEGER NOT NULL, `completed_stretches` INTEGER NOT NULL, `planned_seconds` INTEGER NOT NULL, `active_seconds` INTEGER NOT NULL, `created_at` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_stretch_runs_local_date` ON `stretch_runs` (`local_date`)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `stretch_tombstones` (`id` TEXT NOT NULL, `kind` TEXT NOT NULL, `deleted_at` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+        )
+    }
+}
+
+/**
  * DI-2 fix (AUDIT_2026-09-16.md) — the single source of truth for "every migration this app has
  * ever shipped, in order", shared by [com.daybook.app.di.DatabaseModule.provideDatabase] and the
  * instrumented `MigrationTest.fullOpenAtLatestVersion()`. Before this fix the two lists were
@@ -1067,5 +1100,5 @@ val ALL_MIGRATIONS: Array<Migration> = arrayOf(
     MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
     MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33,
     MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38,
-    MIGRATION_38_39, MIGRATION_39_40
+    MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41
 )
