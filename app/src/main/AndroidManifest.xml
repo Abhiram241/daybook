@@ -42,9 +42,19 @@
          scope in the consent sheet for no feature. -->
     <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_HISTORY"/>
 
+    <!-- Stretch routines (Beast Mode): a mediaPlayback foreground service keeps the routine running
+         with the screen off; WAKE_LOCK is a partial lock held only while a routine runs. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <!-- Required so getSdkStatus() can see the provider on Android 13 and below (§6.2). -->
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
+        <!-- Stretch routines: package visibility for TextToSpeech engine binding (API 30+). -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
         <!-- Item 12 (BEAST_MODE_ROUND_2026-09-16_PLAN.md) — stock-camera workout photos via
              ACTION_IMAGE_CAPTURE. No CAMERA permission: the intent delegates to the system
              camera app, which needs none from this app. -->
@@ -150,6 +160,13 @@
         <receiver
             android:name=".util.alarm.NotificationActionReceiver"
             android:exported="false" />
+
+        <!-- Stretch routine runner. Never exported: only our own PendingIntents/UI start it, and only
+             from a foreground UI tap (never from receivers or boot). -->
+        <service
+            android:name=".stretch.android.StretchService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
     </application>
 </manifest>
