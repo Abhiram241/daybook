@@ -273,6 +273,7 @@ class CloudSyncRepository @Inject constructor(
     fun start() {
         if (started) return
         started = true
+        cleanupRecoveryFile(pushSucceeded = false)   // M2: drop a stale (14d+) recovery file
         scope.launch { auth.state.collect { onAuthState(it) } }
         startDebounce()
     }
@@ -330,6 +331,9 @@ class CloudSyncRepository @Inject constructor(
         }
         if (signedIn.uid == currentUid) return
         currentUid = signedIn.uid
+        // L-1: the pending Firestore cache clear belongs to the previous sign-out; a signed-in
+        // user's queued offline writes must not be dropped by the next cold start.
+        runCatching { java.io.File(context.noBackupFilesDir, FIRESTORE_CLEAR_FLAG).delete() }
         conflictPaused = false
         accountDeleteInProgress = false
         _conflict.value = null
@@ -422,6 +426,19 @@ class CloudSyncRepository @Inject constructor(
         runCatching { java.io.File(context.noBackupFilesDir, FIRESTORE_CLEAR_FLAG).writeText("1") }
         runCatching { firestore.clearPersistence() }   // no-op (fails) while running; best effort
         Log.i(TAG, "wipeAllLocalData: all local data cleared, alarms cancelled, sync state reset")
+    }
+
+    /**
+     * M2: the recovery file is plaintext user data with no in-app restore path, so it must not
+     * linger: delete it after a successful push (post sign-in) or once it is older than 14 days.
+     */
+    private fun cleanupRecoveryFile(pushSucceeded: Boolean) {
+        runCatching {
+            val f = java.io.File(context.noBackupFilesDir, RECOVERY_FILE)
+            if (f.exists() &&
+                shouldDeleteRecoveryFile(System.currentTimeMillis() - f.lastModified(), pushSucceeded)
+            ) f.delete()
+        }
     }
 
     /** SY-16: restorable JSON of the unsynced state, in no_backup, before a sign-out wipe discards it. */
@@ -667,19 +684,22 @@ class CloudSyncRepository @Inject constructor(
         val pushUid = uid
         // F-003 Phase A (SYNC-001): the parent doc is written whole, so merge another device's newer
         // definitions in first. Forced pushes ("replace the cloud") skip this; unreachable (null) proceeds.
+        var parentMissing = false   // L1: server confirmed no parent doc
+        var parentExists = false    // N1: server confirmed the parent doc exists
         if (!force && prefetched == null) {
-            val remoteParent = fetchDocServer(docRef(uid))
+            val remoteParent = withTimeoutOrNull(PRE_PUSH_FETCH_TIMEOUT_MILLIS) { fetchDocServer(docRef(uid)) }   // N2
+            parentMissing = remoteParent != null && !remoteParent.exists()
+            parentExists = remoteParent != null && remoteParent.exists()
             if (remoteParent != null && remoteParent.exists() &&
                 (remoteParent.getLong(F_REV) ?: 0L) > syncState.lastKnownRevision &&
                 remoteParent.getString(F_DEVICE) != syncState.deviceId &&
                 shouldApplyForUid(pushUid, currentUid)
             ) {
                 val prevPending = syncState.pendingPush
-                syncState.pendingPush = true   // makes applyRemoteParent merge additively
-                val applied = runCatching { applyRemoteParent(remoteParent) }
+                // H1: applyRemoteParent decides additive-vs-full from local-vs-synced hashes itself.
+                runCatching { applyRemoteParent(remoteParent) }
                     .onFailure { Log.w(TAG, "doPush: pre-push merge of newer remote definitions failed", it) }
-                    .getOrDefault(false)
-                if (!applied) syncState.pendingPush = prevPending
+                if (prevPending) syncState.pendingPush = true
             }
         }
         // v0.5.3 Phase 1 (S10): snapshot the dirty counter BEFORE the export. If a tracked user
@@ -726,7 +746,9 @@ class CloudSyncRepository @Inject constructor(
         val aiChanged = force || aiHash != syncState.aiSettingsHash
         // Either kind of parent-doc-affecting change forces the same full `parentData()` write —
         // there's only one parent doc, so a plain field `update()` can't selectively skip one half.
-        val fullParentWrite = defsChanged || aiChanged
+        // L1 (SY-17): a missing parent cannot be created by a summary-only merge write (rules require
+        // definitions bytes on create), so write it in full.
+        val fullParentWrite = defsChanged || aiChanged || parentMissing
         // FB-fas-1: an oversized definitions blob must never be written (it would exceed the rules'
         // 1 MiB cap and fail the whole batch); months still push.
         val defsTooLarge = fullParentWrite && !definitionsFitsParent(
@@ -801,7 +823,7 @@ class CloudSyncRepository @Inject constructor(
                     if (index == 0) {
                         if (parentWrite) {
                             batch.set(docRef(uid), parentData(backup.definitions, defsHash, aiSettings, aiHash, rev, projectedHashes))
-                        } else if (!defsTooLarge) {
+                        } else if (!defsTooLarge || parentExists) {   // N1: keep the monthHashes summary fresh even when defs are too large
                             // v0.5.3 Phase 2 (S1): a pure-history push still refreshes the parent's
                             // month-hash summary. SY-17: set(merge) not update(): update() fails
                             // NOT_FOUND when the parent doc does not exist yet.
@@ -887,6 +909,7 @@ class CloudSyncRepository @Inject constructor(
             // future edit shrinks it, not by a busy re-push loop.
             if (shouldClearPending(seenDirty, dirtyCounter.get())) syncState.pendingPush = false
             currentUid?.let { syncState.lastSyncedUid = it }
+            cleanupRecoveryFile(pushSucceeded = true)   // M2
             Log.i(TAG, "pushed ${pushedMonths.size} month doc(s)${if (defsChanged) " + parent" else ""} rev=$rev")
             // v0.5.3 Phase 1 (S3): eviction is OFF the push path now — it runs in [runMaintenance]
             // (daily worker) and [onAppStop].
@@ -1324,8 +1347,17 @@ class CloudSyncRepository @Inject constructor(
         // is present/non-empty.
         // F-003 Phase A: unpushed local edits must not be overwritten by (or pruned against) the
         // remote set; apply additively and let the follow-up push carry the merged result.
-        val preserveLocal = syncState.pendingPush
-        val aiApplied = if (preserveLocal) false else applyRemoteAiSettings(snap)
+        // H1: preserve local state only when local DEFINITIONS / AI settings differ from the last
+        // synced hash. A pending history edit (pendingPush) alone must NOT make this device ignore
+        // (and then overwrite) another device's definition edits. Export failure => be safe.
+        val mode = runCatching {
+            parentApplyMode(
+                ContentHash.ofDefinitions(exportImport.exportBackup().definitions), syncState.definitionsHash,
+                ContentHash.ofAiSyncSettings(buildAiSyncSettings()), syncState.aiSettingsHash
+            )
+        }.getOrDefault(ParentApplyMode(additiveDefs = true, skipAi = true))
+        val preserveLocal = mode.additiveDefs
+        val aiApplied = if (mode.skipAi) false else applyRemoteAiSettings(snap)
         val blob = snap.get(F_DEFINITIONS) as? Blob ?: return aiApplied
         val defs = runCatching {
             MonthPartitioner.decodeDefinitionsJson(PayloadCodec.gunzipToString(blob.toBytes()))
@@ -1865,6 +1897,7 @@ class CloudSyncRepository @Inject constructor(
          *  most a few small gzipped month docs), short enough that a "connected but no internet"
          *  network doesn't hold `pushMutex` for anywhere near what a user would wait through. */
         const val PUSH_COMMIT_TIMEOUT_MILLIS = 25_000L
+        const val PRE_PUSH_FETCH_TIMEOUT_MILLIS = 8_000L
         /** Audit finding #11 fix — see the sign-out flush attempt in `onAuthState`. Short: a
          *  sign-out must feel instant even when this can't complete in time. */
         const val SIGN_OUT_FLUSH_TIMEOUT_MILLIS = 5_000L

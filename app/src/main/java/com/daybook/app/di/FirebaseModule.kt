@@ -47,9 +47,12 @@ object FirebaseModule {
         // before the client's first use, which is right here. Delete the flag only on success.
         runCatching {
             val flag = java.io.File(ctx.noBackupFilesDir, FIRESTORE_CLEAR_FLAG_FILE)
-            if (shouldClearFirestorePersistence(flag.exists())) {
-                clearPersistence()
+            // L-1: never clear the cache of a signed-in user; discard the stale flag instead.
+            when (clearFlagAction(flag.exists(), Firebase.auth.currentUser != null)) {
+                ClearFlagAction.CLEAR_CACHE -> clearPersistence()
                     .addOnSuccessListener { if (shouldDeleteClearFlag(true)) runCatching { flag.delete() } }
+                ClearFlagAction.DISCARD_FLAG -> runCatching { flag.delete() }
+                ClearFlagAction.NONE -> Unit
             }
         }
     }

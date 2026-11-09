@@ -246,7 +246,35 @@ internal fun shouldApplyForUid(listenerUid: String?, currentUid: String?): Boole
     listenerUid != null && listenerUid == currentUid
 
 /** SEC-003: a restored/fresh install (no no-backup marker) must not inherit sync identity. */
-internal fun shouldRegenSyncIdentity(markerExists: Boolean): Boolean = !markerExists
+internal fun shouldRegenSyncIdentity(markerExists: Boolean, dbFileExists: Boolean = false): Boolean =
+    !markerExists && !dbFileExists   // M1: marker absent but the Room DB exists = app upgrade, keep identity
+
+/** H1: which halves of the remote parent doc may be applied over local state. */
+internal data class ParentApplyMode(
+    /** Local definitions differ from the last synced hash: merge additively, keep local edits. */
+    val additiveDefs: Boolean,
+    /** Local AI settings differ from the last synced hash: skip the remote AI settings. */
+    val skipAi: Boolean
+)
+
+/**
+ * H1: preserve local state only when local DEFINITIONS / AI settings actually differ from what was
+ * last synced - never merely because a history edit is pending (pendingPush).
+ */
+internal fun parentApplyMode(
+    localDefsHash: String?, syncedDefsHash: String?,
+    localAiHash: String?, syncedAiHash: String?
+): ParentApplyMode = ParentApplyMode(
+    additiveDefs = localDefsHash != syncedDefsHash,
+    skipAi = localAiHash != syncedAiHash
+)
+
+/** M2: the plaintext sign-out recovery file is dropped after this long. */
+internal const val RECOVERY_MAX_AGE_MILLIS = 14L * 24 * 60 * 60 * 1000
+
+/** M2: delete the recovery file once a push succeeded after sign-in, or when it is stale. */
+internal fun shouldDeleteRecoveryFile(fileAgeMillis: Long, pushSucceededSinceSignIn: Boolean): Boolean =
+    pushSucceededSinceSignIn || fileAgeMillis >= RECOVERY_MAX_AGE_MILLIS || fileAgeMillis < 0
 
 /** F-009: account-delete pause lifecycle holder. */
 internal class DeleteFlagState {

@@ -10,6 +10,7 @@ import com.daybook.app.data.model.StretchRun
 import com.daybook.app.data.model.StretchTombstone
 import com.daybook.app.stretch.StretchLimits
 import com.daybook.app.stretch.StretchStarters
+import com.daybook.app.stretch.sync.StretchMerge
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -170,7 +171,15 @@ class StretchRepository @Inject constructor(
     /** Idempotent by run id (REPLACE): a second Stop with the same id writes nothing new. */
     suspend fun recordRun(run: StretchRun) = dao.upsertRun(run.copy(routineName = run.routineName.take(StretchLimits.NAME_MAX)))
 
-    suspend fun deleteRun(id: String) = dao.deleteRun(id)
+    /** M3: tombstoned in the same transaction so another device's month push cannot resurrect it. */
+    suspend fun deleteRun(id: String) {
+        database.withTransaction {
+            dao.deleteRun(id)
+            dao.upsertTombstone(
+                StretchTombstone(StretchMerge.runTombstoneId(id), StretchTombstone.KIND_STRETCH, System.currentTimeMillis())
+            )
+        }
+    }
 
     // ---------------------------------------------------------------- starters
 
