@@ -137,6 +137,8 @@ class CloudSyncRepository @Inject constructor(
     // Audit finding #17: deleteRemoteDoc (account deletion) never cleaned up Storage photos.
     private val workoutPhotoCloudSync: com.daybook.app.data.WorkoutPhotoCloudSync,
     private val storageUtils: com.daybook.app.util.StorageUtils,
+    // S5: sign-out wipe must let the next account seed the starter stretches afresh.
+    private val stretchRepository: com.daybook.app.data.StretchRepository,
     @ApplicationContext private val context: Context
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -382,6 +384,8 @@ class CloudSyncRepository @Inject constructor(
         runCatching { healthSyncStateStore.resetForAccountWipe() }
             .onFailure { Log.w(TAG, "wipeAllLocalData: health sync state reset failed", it) }
         syncState.reset()
+        runCatching { stretchRepository.resetSeedFlag() }
+            .onFailure { Log.w(TAG, "wipeAllLocalData: stretch seed flag reset failed", it) }
         hydrationAttempted.clear()
         pinnedMonths.clear()
         exportRangePins.clear()   // v0.5.3 Phase 6 (D2)

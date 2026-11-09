@@ -131,6 +131,10 @@ interface StretchDao {
     @Query("DELETE FROM stretch_runs")
     suspend fun deleteAllRuns()
 
+    /** S5 evictMonth: drop one local month of runs (they re-hydrate from the month doc). */
+    @Query("DELETE FROM stretch_runs WHERE local_date >= :startYmd AND local_date <= :endYmd")
+    suspend fun deleteRunsInLocalDateRange(startYmd: String, endYmd: String)
+
     // ---- tombstones
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTombstone(t: StretchTombstone)
@@ -143,6 +147,9 @@ interface StretchDao {
 
     @Query("SELECT id FROM stretch_tombstones")
     suspend fun tombstoneIds(): List<String>
+
+    @Query("DELETE FROM stretch_tombstones WHERE id = :id AND kind = :kind")
+    suspend fun deleteTombstone(id: String, kind: String)
 
     @Query("DELETE FROM stretch_tombstones")
     suspend fun deleteAllTombstones()

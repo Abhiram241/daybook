@@ -15,6 +15,7 @@ import com.daybook.app.data.backup.IntakeReminderDef
 import com.daybook.app.data.backup.ExerciseDef
 import com.daybook.app.data.backup.RoutineDef
 import com.daybook.app.data.backup.StretchBackupMapper
+import com.daybook.app.stretch.sync.StretchMerge
 import com.daybook.app.data.backup.RoutineExerciseDef
 import com.daybook.app.data.backup.WorkoutLog
 import com.daybook.app.data.backup.WorkoutExerciseLog
@@ -329,7 +330,8 @@ class ExportImportRepository @Inject constructor(
         // v41 Stretches: definitions (+ tombstones) and runs grouped by local_date.
         val stretchDefs = StretchBackupMapper.toDefs(
             database.stretchDao().getStretches(), database.stretchDao().getRoutines(),
-            database.stretchDao().getAllItems(), database.stretchDao().getTombstones()
+            database.stretchDao().getAllItems(),
+            StretchMerge.pruneTombstones(database.stretchDao().getTombstones(), System.currentTimeMillis())
         )
         val stretchRunsByDate = StretchBackupMapper.runsByDate(database.stretchDao().getAllRuns())
         // B5 (§7.5.0) — health has no definitions; per-day aggregates + that day's sessions only.
@@ -1192,6 +1194,12 @@ class ExportImportRepository @Inject constructor(
                 val incomingHydrationDates = incomingHydration.map { it.localDate }.distinct()
                 if (incomingHydrationDates.isNotEmpty()) database.hydrationDao().deleteByLocalDates(incomingHydrationDates)
                 if (incomingHydration.isNotEmpty()) database.hydrationDao().upsertAll(incomingHydration)
+
+                // S5: stretch runs ride in the month payload. Keep-local-if-not-named: only upsert
+                // (REPLACE by id) the runs the payload names; a run that exists solely here (maybe
+                // unpushed) is never touched.
+                val incomingRuns = StretchBackupMapper.runsFromDays(days)
+                if (incomingRuns.isNotEmpty()) database.stretchDao().upsertRuns(incomingRuns)
             }
             ImportResult(success = true, message = "$monthKey: ${days.size} days")
         } catch (e: Exception) {
@@ -1383,6 +1391,11 @@ class ExportImportRepository @Inject constructor(
                         staleRoutines.toList().chunked(SQLITE_MAX_VARS).forEach { database.routineDao().deleteByIds(it) }
                     }
                 }
+
+                // S5: Stretches. Always the tombstone-aware merge (never authoritative-replace and
+                // independent of preserveLocal / exercisesAndRoutinesAuthoritative); absent-remote
+                // rows are never pruned.
+                mergeRemoteStretches(defs, now)
             }
             ImportResult(
                 success = true,
@@ -1392,6 +1405,47 @@ class ExportImportRepository @Inject constructor(
             // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 16 (C-7).
             ImportResult(success = false, message = friendlyImportError(e, "Invalid definitions"))
         }
+    }
+
+    /** S5: caller holds the transaction. Merge the remote Stretches slice into the local tables. */
+    private suspend fun mergeRemoteStretches(defs: Definitions, nowMs: Long) {
+        if (defs.stretches.isEmpty() && defs.stretchRoutines.isEmpty() &&
+            defs.deletedStretchIds.isEmpty() && defs.deletedStretchRoutineIds.isEmpty()
+        ) return
+        val dao = database.stretchDao()
+        val local = StretchBackupMapper.Restored(
+            dao.getStretches(), dao.getRoutines(), dao.getAllItems(), dao.getTombstones()
+        )
+        val remote = StretchBackupMapper.fromDefs(defs)
+        val merged = StretchMerge.merge(local, remote, nowMs)
+        if (StretchMerge.sameState(local, merged)) return
+
+        val localS = local.stretches.associateBy { it.id }
+        val mergedS = merged.stretches.associateBy { it.id }
+        (localS.keys - mergedS.keys).forEach { dao.deleteStretch(it) }
+        val sUp = merged.stretches.filter { localS[it.id] != it }
+        if (sUp.isNotEmpty()) dao.upsertStretches(sUp)
+
+        val localR = local.routines.associateBy { it.id }
+        val mergedR = merged.routines.associateBy { it.id }
+        (localR.keys - mergedR.keys).forEach { dao.deleteItemsOfRoutine(it); dao.deleteRoutine(it) }
+        val rUp = merged.routines.filter { localR[it.id] != it }
+        if (rUp.isNotEmpty()) dao.upsertRoutines(rUp)
+        val localItems = local.items.groupBy { it.routineId }
+        val mergedItems = merged.items.groupBy { it.routineId }
+        for (rid in mergedR.keys) {
+            val a = localItems[rid].orEmpty().sortedBy { it.id }
+            val b = mergedItems[rid].orEmpty()
+            if (a == b.sortedBy { it.id }) continue
+            dao.deleteItemsOfRoutine(rid)
+            if (b.isNotEmpty()) dao.upsertItems(b)
+        }
+
+        val localT = local.tombstones.associateBy { it.kind to it.id }
+        val mergedT = merged.tombstones.associateBy { it.kind to it.id }
+        (localT.keys - mergedT.keys).forEach { dao.deleteTombstone(it.second, it.first) }
+        val tUp = merged.tombstones.filter { localT[it.kind to it.id] != it }
+        if (tUp.isNotEmpty()) dao.upsertTombstones(tUp)
     }
 
     /**
@@ -1453,6 +1507,10 @@ class ExportImportRepository @Inject constructor(
                 database.dailyReportAiSummaryDao().deleteInLocalDateRange(monthStartYmd, monthEndYmd)
                 // Hydration habit — the same trap again.
                 database.hydrationDao().deleteInLocalDateRange(monthStartYmd, monthEndYmd)
+                // S5 (the same trap): stretch runs ride in the month doc; evict is only called for a
+                // hash-matched month (re-export checked by the caller, SY-14), so they re-hydrate.
+                // Stretch definitions/tombstones are NOT month data and stay.
+                database.stretchDao().deleteRunsInLocalDateRange(monthStartYmd, monthEndYmd)
             }
         }.isSuccess
     }
