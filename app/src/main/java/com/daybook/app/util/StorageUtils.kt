@@ -64,7 +64,8 @@ class StorageUtils @Inject constructor(
 
         // API 26–28: no MediaStore Downloads collection. Write to the app's shared
         // external files dir (no permission needed) and let the user use "Share backup".
-        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+        // MA-ma-3: app-private cache + FileProvider share only, never the external files dir.
+        val dir = File(context.cacheDir, "exports")
         if (!dir.exists()) dir.mkdirs()
         val file = File(dir, filename)
         file.writeBytes(bytes)
@@ -107,7 +108,8 @@ class StorageUtils @Inject constructor(
             return "Downloads/$filename"
         }
 
-        val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+        // MA-ma-3: app-private cache + FileProvider share only, never the external files dir.
+        val dir = File(context.cacheDir, "exports")
         if (!dir.exists()) dir.mkdirs()
         val file = File(dir, filename)
         file.writeBytes(bytes)
@@ -116,11 +118,21 @@ class StorageUtils @Inject constructor(
 
     /** Writes [json] to app cache and returns a shareable content:// URI. */
     fun writeShareFile(json: String): Uri {
+        purgeExportsCache()
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val file = File(dir, newFileName())
         file.writeText(json)
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
+
+    /** F-067b: delete every previously written export / API-key file from the share cache. */
+    fun purgeExportsCache() {
+        runCatching { File(context.cacheDir, "exports").listFiles()?.forEach { it.delete() } }
+    }
+
+    /** F-067: bounded read; null when the stream holds more than [maxBytes] (or cannot be opened). */
+    fun readTextCapped(uri: Uri, maxBytes: Int): String? =
+        context.contentResolver.openInputStream(uri)?.use { it.readCapped(maxBytes) }?.toString(Charsets.UTF_8)
 
     fun readText(uri: Uri): String? =
         context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
@@ -142,4 +154,19 @@ class StorageUtils @Inject constructor(
         }
         size
     }.getOrNull()
+}
+
+/** Reads at most [max] bytes; returns null if the stream is longer than [max]. */
+fun java.io.InputStream.readCapped(max: Int): ByteArray? {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(8192)
+    var total = 0
+    while (true) {
+        val n = read(buf)
+        if (n < 0) break
+        total += n
+        if (total > max) return null
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
 }

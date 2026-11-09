@@ -814,55 +814,73 @@ fun NotificationSettingsScreen(
             } else false
             ignoringOptimizations && !backgroundRestricted
         }
+        val privacyPrefs = remember { com.daybook.app.data.PrivacyPrefs(ctx.applicationContext) }
+        var hideNames by remember { mutableStateOf(privacyPrefs.hideNamesOnLockScreen) }
+        // F-029 / F-073: never let a settings Intent crash the screen; say so instead.
+        fun safeStart(intent: Intent, fallback: Intent? = null) {
+            val ok = runCatching { ctx.startActivity(intent) }.isSuccess
+            if (!ok) {
+                val ok2 = fallback != null && runCatching { ctx.startActivity(fallback) }.isSuccess
+                if (!ok2) android.widget.Toast.makeText(ctx, "Couldn't open that settings page on this device.", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+        fun openAppNotificationSettings() = safeStart(
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName))
+        )
         val notifLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestPermission()
-        ) { tick++ }
+        ) { granted ->
+            tick++
+            val act = ctx as? Activity
+            // Permanently denied: the system dialog returns instantly without showing; send the user to Settings.
+            if (!granted && act != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(act, Manifest.permission.POST_NOTIFICATIONS)
+            ) openAppNotificationSettings()
+        }
 
         SectionHeader("Permissions", subtitle = "Reminders can only alert you when both are allowed.")
         FormGroup(title = null) {
             PermissionRow(label = "Notifications", granted = notifsOn, onFix = {
                 val act = ctx as? Activity
                 val perm = Manifest.permission.POST_NOTIFICATIONS
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    ContextCompat.checkSelfPermission(ctx, perm) != PackageManager.PERMISSION_GRANTED &&
-                    act != null &&
-                    !ActivityCompat.shouldShowRequestPermissionRationale(act, perm)
-                ) {
+                val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    ContextCompat.checkSelfPermission(ctx, perm) == PackageManager.PERMISSION_GRANTED
+                val rationale = act != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ActivityCompat.shouldShowRequestPermissionRationale(act, perm)
+                val action = notifFixAction(
+                    Build.VERSION.SDK_INT, granted, privacyPrefs.notifPermissionRequested, rationale
+                )
+                if (action == NotifFixAction.REQUEST && act != null) {
+                    privacyPrefs.notifPermissionRequested = true
                     notifLauncher.launch(perm)
                 } else {
-                    ctx.startActivity(
-                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
-                    )
+                    openAppNotificationSettings()
                 }
             })
             Spacer(Modifier.height(12.dp))
             PermissionRow(label = "Exact alarms", granted = exactOn, onFix = {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    ctx.startActivity(
+                    safeStart(
                         Intent(
                             Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
                             Uri.parse("package:" + ctx.packageName)
-                        )
+                        ),
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName))
                     )
                 }
             })
             Spacer(Modifier.height(12.dp))
             PermissionRow(label = "Battery", granted = batteryOk, onFix = {
-                runCatching {
-                    ctx.startActivity(
-                        Intent(
-                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                            Uri.parse("package:" + ctx.packageName)
-                        )
-                    )
-                }.onFailure {
-                    // Some OEM builds don't implement this action; fall back to the app's own
-                    // battery-usage settings page.
-                    ctx.startActivity(
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName))
-                    )
-                }
+                // Some OEM builds don't implement this action; fall back to the app's own details
+                // page, then to general Settings, then a Toast (safeStart never throws).
+                safeStart(
+                    Intent(
+                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + ctx.packageName)
+                    ),
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName))
+                )
             })
             if (!notifsOn || !exactOn || !batteryOk) {
                 Spacer(Modifier.height(8.dp))
@@ -872,6 +890,22 @@ fun NotificationSettingsScreen(
                         "On some phones (e.g. Motorola) also set Daybook's battery usage to Unrestricted.",
                     style = DaybookText.Caption,
                     color = DaybookColors.Warning
+                )
+            }
+        }
+
+        Spacer(Modifier.height(Spacing.listGap))
+        SectionHeader("Privacy", subtitle = "Reminder names can be shown on a locked phone.")
+        FormGroup(title = null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Hide names on lock screen", style = MaterialTheme.typography.bodyLarge, color = DaybookColors.TextPrimary, modifier = Modifier.weight(1f))
+                androidx.compose.material3.Switch(
+                    checked = hideNames,
+                    onCheckedChange = { hideNames = it; privacyPrefs.hideNamesOnLockScreen = it }
                 )
             }
         }
@@ -1374,3 +1408,18 @@ private fun PermissionRow(label: String, granted: Boolean, onFix: () -> Unit) {
         }
     }
 }
+
+enum class NotifFixAction { REQUEST, OPEN_SETTINGS }
+
+/**
+ * F-029 / PERM-aps-1: decide what the Notifications "Fix" button does. Before API 33, or when the
+ * permission is granted (so a channel/app toggle is the blocker), go to settings. Otherwise ask the
+ * system once (or while it still wants to show a rationale); after a permanent denial the system
+ * dialog silently returns, so go to settings instead.
+ */
+fun notifFixAction(sdk: Int, granted: Boolean, askedBefore: Boolean, canShowRationale: Boolean): NotifFixAction =
+    when {
+        sdk < 33 || granted -> NotifFixAction.OPEN_SETTINGS
+        !askedBefore || canShowRationale -> NotifFixAction.REQUEST
+        else -> NotifFixAction.OPEN_SETTINGS
+    }

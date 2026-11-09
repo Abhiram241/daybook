@@ -65,3 +65,11 @@
 
 # ---- androidx.biometric ----
 -dontwarn androidx.biometric.**
+
+# ---- Logging: strip verbose/debug/info Log calls from release (SEC-009 / F-062) ----
+# Requires proguard-android-optimize.txt (already used by the release build type).
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

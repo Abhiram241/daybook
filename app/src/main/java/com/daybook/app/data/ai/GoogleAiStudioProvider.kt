@@ -16,9 +16,26 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 
+internal const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+
+/** Builds the generateContent request. Key goes in the `x-goog-api-key` header, never the URL. */
+internal fun buildGenerateRequest(model: String, apiKey: String, body: String): Request =
+    Request.Builder()
+        .url("$GEMINI_BASE_URL/$model:generateContent")
+        .header("x-goog-api-key", apiKey)
+        .header("Content-Type", "application/json")
+        .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        .build()
+
+internal fun buildListModelsRequest(apiKey: String): Request =
+    Request.Builder()
+        .url(GEMINI_BASE_URL)
+        .header("x-goog-api-key", apiKey)
+        .build()
+
 /** DAILY_REPORT_PLAN.md §3.3 — Gemini's `generateContent` REST shape; genuinely different request
  *  JSON from the OpenAI-compatible five, so its own adapter. The key travels as a query param
- *  (`?key=`), not a bearer header — Google AI Studio's documented auth style.
+ *  (`x-goog-api-key` header), never a `?key=` URL query param (SEC-014: URLs leak into logs/proxies).
  *
  *  Round 2 (Feature 4) — real multi-turn: `contents` is an array of `{role, parts}` where role is
  *  `"user"`/`"model"` (Gemini's own vocabulary, not "assistant"); a SYSTEM-role turn is lifted out
@@ -73,13 +90,7 @@ class GoogleAiStudioProvider(
                         systemInstruction = systemText?.let { Content(parts = listOf(Part(it))) }
                     )
                 )
-                val url = "https://generativelanguage.googleapis.com/v1beta/models/" +
-                    "$model:generateContent?key=$apiKey"
-                val request = Request.Builder()
-                    .url(url)
-                    .header("Content-Type", "application/json")
-                    .post(body.toRequestBody(JSON_MEDIA_TYPE))
-                    .build()
+                val request = buildGenerateRequest(model, apiKey, body)
                 client.newCall(request).execute().use { response ->
                     val text = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
@@ -88,7 +99,7 @@ class GoogleAiStudioProvider(
                     val parsed = runCatching { json.decodeFromString(GenerateResponse.serializer(), text) }.getOrNull()
                     val content = parsed?.candidates?.firstOrNull()?.content?.parts?.joinToString("") { it.text.orEmpty() }?.trim()
                     if (content.isNullOrBlank()) {
-                        Log.e(TAG, "empty/unparseable response body: $text")
+                        Log.e(TAG, "empty/unparseable response, code=${response.code}, length=${text.length}")
                         AiResult.Failure("$id returned an empty response. Try again in a moment.")
                     } else {
                         AiResult.Success(content)
@@ -104,7 +115,7 @@ class GoogleAiStudioProvider(
         }
 
     /**
-     * Round 2 (Feature 1) — `GET /v1beta/models?key=`, filtered to Google's documented free-tier
+     * Round 2 (Feature 1) — `GET /v1beta/models` (key in the `x-goog-api-key` header), filtered to Google's documented free-tier
      * family. Source/assumption (Sept 2026): Google AI Studio's free tier is documented as the
      * `gemini-*-flash*` and `gemini-*-flash-lite*` model family; the list endpoint itself carries
      * no explicit price/tier field to read instead, so this is a name-pattern allowlist rather
@@ -115,9 +126,7 @@ class GoogleAiStudioProvider(
     override suspend fun listModels(apiKey: String): AiModelListResult =
         withContext(Dispatchers.IO) {
             try {
-                val request = Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey")
-                    .build()
+                val request = buildListModelsRequest(apiKey)
                 client.newCall(request).execute().use { response ->
                     val text = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {

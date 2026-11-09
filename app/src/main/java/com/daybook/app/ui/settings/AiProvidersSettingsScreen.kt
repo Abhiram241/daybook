@@ -66,6 +66,39 @@ fun AiProvidersSettingsScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let { viewModel.importApiKeysFromUri(it) } }
     var confirmImportKeys by remember { mutableStateOf(false) }
+    // SEC-008: exporting writes plaintext keys to Downloads, so confirm first.
+    var confirmExportKeys by remember { mutableStateOf(false) }
+    if (confirmExportKeys) {
+        DaybookAlertDialog(
+            onDismissRequest = { confirmExportKeys = false },
+            title = "Export API keys?",
+            text = {
+                Text(
+                    "This saves your keys as a plaintext file in Downloads. Anyone with access to " +
+                        "the file can use your keys. Delete the file after importing it.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = DaybookColors.TextMuted
+                )
+            },
+            confirmLabel = "Export",
+            onConfirm = {
+                confirmExportKeys = false
+                viewModel.exportApiKeys()
+            },
+            dismissLabel = "Cancel",
+            onDismiss = { confirmExportKeys = false },
+            destructive = true
+        )
+    }
+    // SEC-007: shown once at first key save (also gated at send time in the Daily Report).
+    var consentForKeyId by remember { mutableStateOf<AiProviderId?>(null) }
+    consentForKeyId?.let { cid ->
+        com.daybook.app.ui.components.AiConsentDialog(
+            providerLabel = cid.label,
+            onAccept = { viewModel.acceptAiConsent(); consentForKeyId = null },
+            onCancel = { consentForKeyId = null }
+        )
+    }
     if (confirmImportKeys) {
         DaybookAlertDialog(
             onDismissRequest = { confirmImportKeys = false },
@@ -129,7 +162,20 @@ fun AiProvidersSettingsScreen(
                             onValueChange = { keyDraft = it },
                             label = "API key",
                             placeholder = "Paste your key",
-                            singleLine = true
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                                autoCorrectEnabled = false
+                            ),
+                            visualTransformation = if (revealed) {
+                                androidx.compose.ui.text.input.VisualTransformation.None
+                            } else {
+                                androidx.compose.ui.text.input.PasswordVisualTransformation()
+                            }
+                        )
+                        TextLink(
+                            text = if (revealed) "Hide" else "Show",
+                            onClick = { revealed = !revealed }
                         )
                     } else {
                         Row(
@@ -154,6 +200,7 @@ fun AiProvidersSettingsScreen(
                                 text = "Save key",
                                 onClick = {
                                     viewModel.setApiKey(id, keyDraft)
+                                    if (!viewModel.aiConsentAccepted) consentForKeyId = id
                                     editingKey = false
                                     revealed = false
                                 },
@@ -264,7 +311,7 @@ fun AiProvidersSettingsScreen(
                 )
                 GhostButton(
                     text = if (isBusyWithKeysFile) "Working…" else "Export API keys",
-                    onClick = { viewModel.exportApiKeys() },
+                    onClick = { confirmExportKeys = true },
                     enabled = !isBusyWithKeysFile,
                     modifier = Modifier.fillMaxWidth()
                 )

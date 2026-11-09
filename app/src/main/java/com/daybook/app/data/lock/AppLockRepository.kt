@@ -2,6 +2,7 @@ package com.daybook.app.data.lock
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -24,6 +25,15 @@ enum class LockTimeout(val label: String, val millis: Long) {
     companion object {
         fun fromNameOrDefault(name: String?): LockTimeout =
             entries.firstOrNull { it.name == name } ?: IMMEDIATELY
+    }
+}
+
+/** F-064: pure lock-timeout decision on the monotonic clock. */
+object LockTimeoutPolicy {
+    fun shouldLock(nowElapsed: Long, bgElapsed: Long, timeoutMs: Long): Boolean {
+        if (bgElapsed <= 0L) return true          // never backgrounded on this boot / legacy state
+        if (nowElapsed < bgElapsed) return true   // reboot reset the clock
+        return nowElapsed - bgElapsed > timeoutMs
     }
 }
 
@@ -128,6 +138,7 @@ class AppLockRepository @Inject constructor(
             .remove(KEY_PIN_HASH)
             .remove(KEY_PIN_SALT)
             .remove(KEY_BG_AT)
+            .remove(KEY_BG_ELAPSED)
             .putBoolean(KEY_ENABLED, false)
             .apply()
         // §1.13: an explicit, successful disable clears the tripwire too — this is the one path
@@ -181,7 +192,7 @@ class AppLockRepository @Inject constructor(
 
     fun onAppBackgrounded() {
         if (!_isEnabled.value) return
-        prefs.edit().putLong(KEY_BG_AT, System.currentTimeMillis()).apply()
+        prefs.edit().putLong(KEY_BG_ELAPSED, SystemClock.elapsedRealtime()).apply()
     }
 
     /**
@@ -192,8 +203,12 @@ class AppLockRepository @Inject constructor(
     fun onAppForegrounded() {
         if (!_isEnabled.value) return
         if (_isLocked.value) return
-        val since = System.currentTimeMillis() - prefs.getLong(KEY_BG_AT, 0L)
-        if (since > _timeout.value.millis) _isLocked.value = true
+        // F-064: monotonic clock, so changing the wall clock cannot skip the lock. Pure rule in
+        // LockTimeoutPolicy (reboot / backwards jump / never-backgrounded all lock).
+        val bg = prefs.getLong(KEY_BG_ELAPSED, 0L)
+        if (LockTimeoutPolicy.shouldLock(SystemClock.elapsedRealtime(), bg, _timeout.value.millis)) {
+            _isLocked.value = true
+        }
     }
 
     private companion object {
@@ -213,7 +228,9 @@ class AppLockRepository @Inject constructor(
         const val KEY_PIN_HASH = "pin_hash"
         const val KEY_PIN_SALT = "pin_salt"
         const val KEY_TIMEOUT = "timeout"
+        /** Legacy wall-clock key, no longer read (F-064). Kept only so disable() can clear it. */
         const val KEY_BG_AT = "last_backgrounded_at"
+        const val KEY_BG_ELAPSED = "last_backgrounded_elapsed"
         const val KEY_LOCK_WAS_ENABLED = "lock_was_enabled"
 
         fun openPrefs(context: Context, onFallback: () -> Unit = {}): SharedPreferences = runCatching {

@@ -100,6 +100,14 @@ fun DailyReportScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val profile by viewModel.profile.collectAsStateWithLifecycle()
     val chatOpen by viewModel.chatOpen.collectAsStateWithLifecycle()
+    val pendingConsent by viewModel.pendingConsent.collectAsStateWithLifecycle()
+    if (pendingConsent != null) {
+        com.daybook.app.ui.components.AiConsentDialog(
+            providerLabel = state.selectedProvider?.label,
+            onAccept = { viewModel.acceptAiConsent() },
+            onCancel = { viewModel.declineAiConsent() }
+        )
+    }
 
     // DAILY_REPORT_REDESIGN_PLAN.md §4 — mirrors JournalScreen.kt's nested BackHandler. Registered
     // here (not inside DailyReportChatScreen) so it's unambiguous that this is scoped to THIS

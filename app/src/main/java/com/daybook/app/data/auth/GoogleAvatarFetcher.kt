@@ -1,6 +1,7 @@
 package com.daybook.app.data.auth
 
 import android.util.Log
+import com.daybook.app.util.readCapped
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -25,12 +26,15 @@ class GoogleAvatarFetcher @Inject constructor() {
 
     suspend fun fetch(photoUrl: String): ByteArray? = withContext(Dispatchers.IO) {
         runCatching {
-            (URL(sized(photoUrl)).openConnection() as HttpURLConnection).run {
+            val url = URL(sized(photoUrl))
+            // F-072: only Google's image host, https, no redirects, bounded body.
+            require(url.protocol == "https" && url.host.endsWith(".googleusercontent.com")) { "unexpected avatar host" }
+            (url.openConnection() as HttpURLConnection).run {
                 connectTimeout = 10_000
                 readTimeout = 15_000
-                instanceFollowRedirects = true
+                instanceFollowRedirects = false
                 try {
-                    inputStream.use { it.readBytes() }
+                    inputStream.use { it.readCapped(MAX_AVATAR_BYTES) }
                 } finally {
                     disconnect()
                 }
@@ -38,5 +42,9 @@ class GoogleAvatarFetcher @Inject constructor() {
         }.onFailure { Log.w("GoogleAvatarFetcher", "fetch failed", it) }
             .getOrNull()
             ?.takeIf { it.isNotEmpty() }
+    }
+
+    private companion object {
+        const val MAX_AVATAR_BYTES = 2 * 1024 * 1024
     }
 }
