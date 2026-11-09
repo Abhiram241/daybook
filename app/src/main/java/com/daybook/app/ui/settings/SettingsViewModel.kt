@@ -444,9 +444,14 @@ class SettingsViewModel @Inject constructor(
                         return@safeLaunch
                     }
                     // Heavy JSON build + file write: off Main (onShare starts an activity, stays on Main).
+                    var skipped = 0
                     val uri = withContext(Dispatchers.IO) {
-                        storageUtils.writeShareFile(exportImportRepository.exportAllData())
+                        val json = exportImportRepository.exportAllData()
+                        // Read straight after the export so a later export can't overwrite it.
+                        skipped = exportImportRepository.lastExportPhotosSkipped
+                        storageUtils.writeShareFile(json)
                     }
+                    _exportResult.value = ExportWarnings.photosSkippedMessage(skipped)
                     onShare(uri)
                 } finally {
                     cloudSync.endRangeExport()
@@ -557,5 +562,16 @@ class SettingsViewModel @Inject constructor(
     private companion object {
         /** Hevy CSV cap (text only; HevyImporter enforces the same 10 MB). */
         const val MAX_IMPORT_BYTES = 10L * 1024 * 1024
+    }
+}
+
+/** Pure message builder for the full-export "photos left out" warning. */
+object ExportWarnings {
+    /** Null when nothing was left out, else the user-facing warning. */
+    fun photosSkippedMessage(skipped: Int): String? {
+        if (skipped <= 0) return null
+        val photos = if (skipped == 1) "1 older workout photo" else "$skipped older workout photos"
+        return "Backup file is too large to include $photos. " +
+            "They remain in your cloud account only, or use the no-photos export."
     }
 }
