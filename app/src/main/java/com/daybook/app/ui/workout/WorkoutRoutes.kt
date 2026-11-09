@@ -11,6 +11,10 @@ object WorkoutRoutes {
     const val HISTORY = "workout_history"       // past sessions (§3.7.6)
     const val LIBRARY = "workout_library"       // browse/manage exercises (§3.7.3 BROWSE mode)
     const val SETTINGS = "workout_settings"     // Beast Mode's own settings (§3.8.2)
+    const val STRETCHES = "workout_stretches"   // fourth pager page: guided stretching (appended, see NAV)
+    const val STRETCH_ROUTINE_EDIT = "stretch_routine_edit?routineId={routineId}"
+    const val STRETCH_EDIT = "stretch_edit?stretchId={stretchId}"
+    const val STRETCH_RUN = "stretch_run"        // runner + completion screen (full screen, no nav)
     const val SESSION = "workout_session/{sessionId}"
     const val DETAIL = "workout_detail/{sessionId}"
     const val ROUTINE_EDIT = "routine_edit?routineId={routineId}"
@@ -22,14 +26,15 @@ object WorkoutRoutes {
     // new exercises (item 1).
     const val EXERCISE_REVIEW = "exercise_review?ids={ids}"
 
-    /** The three that show Beast Mode's pill nav. ORDER IS LOAD-BEARING: [0] is the leftmost
-     *  item and the one the exit hold is attached to (§3.6.8). */
-    val NAV: List<String> = listOf(HOME, HISTORY, LIBRARY)
+    /** The four that show Beast Mode's pill nav. ORDER IS LOAD-BEARING: [0] is the leftmost
+     *  item and the one the exit hold is attached to (§3.6.8). New tabs are APPENDED only. */
+    val NAV: List<String> = listOf(HOME, HISTORY, LIBRARY, STRETCHES)
 
     /** Every route inside the mode — the gate for the Beast Mode accent (§3.8.3). */
     val ALL: Set<String> = setOf(
         HOME, HISTORY, LIBRARY, SETTINGS, SESSION, DETAIL, ROUTINE_EDIT,
-        PICK_EXERCISE, NEW_EXERCISE, EDIT_EXERCISE, EXERCISE_REVIEW
+        PICK_EXERCISE, NEW_EXERCISE, EDIT_EXERCISE, EXERCISE_REVIEW,
+        STRETCHES, STRETCH_ROUTINE_EDIT, STRETCH_EDIT, STRETCH_RUN
     )
 
     fun session(sessionId: String) = "workout_session/$sessionId"
@@ -37,6 +42,10 @@ object WorkoutRoutes {
     fun routineEdit(routineId: String?) =
         if (routineId != null) "routine_edit?routineId=$routineId" else "routine_edit"
     fun editExercise(exerciseId: String) = "edit_exercise/$exerciseId"
+    fun stretchRoutineEdit(routineId: String?) =
+        if (routineId != null) "stretch_routine_edit?routineId=$routineId" else "stretch_routine_edit"
+    fun stretchEdit(stretchId: String?) =
+        if (stretchId != null) "stretch_edit?stretchId=$stretchId" else "stretch_edit"
     /** [ids] null/empty -> the whole queue; otherwise a specific scoped first pass (item 1). */
     fun exerciseReview(ids: List<String>? = null): String =
         if (ids.isNullOrEmpty()) "exercise_review" else "exercise_review?ids=${ids.joinToString(",")}"
