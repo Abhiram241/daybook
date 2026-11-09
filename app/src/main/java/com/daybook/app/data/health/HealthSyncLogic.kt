@@ -96,3 +96,35 @@ fun automaticWindowFloor(
     val cap = today.minusDays(capDays - 1)
     return if (deeper.isBefore(cap)) cap else deeper
 }
+
+/**
+ * DATA-01 fix — weight-reading ids synthesized by a JSON/cloud restore (`mapDaysToHealth`:
+ * "<yyyy-MM-dd>:<atMillis>") instead of a Health Connect `metadata.id`. Health Connect can never
+ * return such an id, so the stale-row reconciliation in `HealthRepository.pullWindow` must not
+ * treat "not re-observed" as "deleted upstream" for them.
+ */
+fun isSynthesizedWeightId(id: String): Boolean = SYNTHESIZED_WEIGHT_ID.matches(id)
+
+private val SYNTHESIZED_WEIGHT_ID = Regex("^\\d{4}-\\d{2}-\\d{2}:-?\\d+$")
+
+/**
+ * DATA-01 — pure gate for the stale weight-reading delete in `HealthRepository.pullWindow`.
+ * Nothing is stale if any day failed or any raw weight read was incomplete; synthesized ids
+ * (restored rows) are never candidates.
+ */
+fun staleWeightIds(
+    existing: Collection<String>,
+    fetched: Set<String>,
+    failedDays: Int,
+    readsIncomplete: Boolean
+): Set<String> {
+    if (failedDays > 0 || readsIncomplete) return emptySet()
+    return existing.filterNot(::isSynthesizedWeightId).toSet() - fetched
+}
+
+/**
+ * BATT-002 — whether a pull should widen to the trailing-7-day back-sync sweep: always for the
+ * daily worker, never for a manual refresh, otherwise once [intervalMs] has elapsed.
+ */
+fun shouldSweep(isDailyWorker: Boolean, isManual: Boolean, nowMs: Long, lastSweepMs: Long, intervalMs: Long): Boolean =
+    isDailyWorker || (!isManual && nowMs - lastSweepMs >= intervalMs)

@@ -54,6 +54,11 @@ object HealthPermissions {
      */
     const val PERMISSION_READ_HEALTH_DATA_HISTORY = "android.permission.health.READ_HEALTH_DATA_HISTORY"
 
+    /** BATT-002 fix — NOT requested or declared (see B-5 above). Only used to detect whether a
+     *  background worker may read Health Connect: without this grant such reads throw, so
+     *  `HealthRepository.pullDaily` skips instead of failing silently. */
+    const val PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND = "android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND"
+
     /** Pure — no Health Connect call. The set of [required] not present in [granted]. */
     fun missingPermissions(granted: Set<String>, required: Set<String> = MVP_READ_PERMISSIONS): Set<String> =
         required - granted

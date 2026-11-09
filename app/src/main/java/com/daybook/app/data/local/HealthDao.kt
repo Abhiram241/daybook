@@ -75,9 +75,6 @@ interface HealthDao {
     @Query("SELECT * FROM health_sessions WHERE local_date BETWEEN :startYmd AND :endYmd ORDER BY start_millis ASC")
     fun observeSessionsInRange(startYmd: String, endYmd: String): Flow<List<HealthSession>>
 
-    @Query("SELECT * FROM health_sessions WHERE local_date BETWEEN :startYmd AND :endYmd ORDER BY start_millis ASC")
-    suspend fun getSessionsInRange(startYmd: String, endYmd: String): List<HealthSession>
-
     /** Full export path (§7.5) — every session, regardless of month.
      *
      *  Audit finding #22 fix — see WorkoutDao.getAllSessions' identical fix. */
@@ -99,6 +96,10 @@ interface HealthDao {
     @Query("DELETE FROM health_sessions")
     suspend fun deleteAllSessions()
 
+    /** BATT-007 — full rows in the window, so pullWindow can skip writing unchanged sessions. */
+    @Query("SELECT * FROM health_sessions WHERE start_millis BETWEEN :fromMillis AND :toMillis")
+    suspend fun getSessionsStartingBetween(fromMillis: Long, toMillis: Long): List<HealthSession>
+
     /** §6.3's changes-token full-resync fallback and "Import my past data" both re-read a whole
      *  window; existing ids in that window are needed so a re-read upserts cleanly. D-3 fix — also
      *  now the reconciliation source: any id in this set no longer present in a fresh window read
@@ -115,9 +116,6 @@ interface HealthDao {
     // HEALTH_VITALS_RICHNESS_PLAN.md §4 — same shape as the health_sessions block above.
     @Query("SELECT * FROM health_weight_readings WHERE local_date = :localDate ORDER BY at_millis DESC")
     fun observeWeightReadingsForDay(localDate: String): Flow<List<HealthWeightReading>>
-
-    @Query("SELECT * FROM health_weight_readings WHERE local_date BETWEEN :startYmd AND :endYmd ORDER BY at_millis ASC")
-    fun observeWeightReadingsInRange(startYmd: String, endYmd: String): Flow<List<HealthWeightReading>>
 
     /** Full export path (§7.5) — every reading, regardless of month. */
     @Query("SELECT * FROM health_weight_readings")

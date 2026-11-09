@@ -5,6 +5,12 @@ import com.daybook.app.data.health.HealthConnectReader
 import com.daybook.app.data.health.HealthPermissions
 import com.daybook.app.data.health.HealthSourcePriority
 import com.daybook.app.data.health.HealthSyncStateStore
+import com.daybook.app.data.health.shouldSweep
+import com.daybook.app.data.health.staleWeightIds
+import androidx.room.withTransaction
+import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.SleepSessionRecord
 import com.daybook.app.data.health.automaticWindowFloor as computeAutomaticWindowFloor
 import com.daybook.app.data.health.isEmptyHealthDay
 import com.daybook.app.data.health.mergeHealthDay
@@ -29,6 +35,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -116,31 +124,65 @@ class HealthRepository(
      *  can't cancel anything else launched on it, and this repository is itself a `@Singleton`. */
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** BATT-003 fix — single-flight guard for every pass over Health Connect (resume, daily,
+     *  manual, import, source re-resolve, backfill). Previously these could overlap and issue the
+     *  same reads in parallel, and a pass that resolved source preferences before a priority
+     *  change could write stale values after the re-resolve pass. Not reentrant: only the public
+     *  entry points take it, never the private helpers they call. */
+    private val passMutex = Mutex()
+
     /** §6.3 cadence 1 — on app resume, throttled to at most once every 15 minutes. */
     suspend fun pullOnResume(): PullOutcome? {
         val now = System.currentTimeMillis()
         if (now - stateStore.lastPullAt < RESUME_THROTTLE_MILLIS) return null
+        // BATT-005 fix — a resume that found no grants / HC unavailable used to re-run the grant
+        // IPC on every single resume; back off briefly. BATT-003 — and never queue behind a pass
+        // that is already running.
+        if (now - stateStore.lastResumeBlockedAt < RESUME_BLOCKED_BACKOFF_MILLIS) return null
+        if (passMutex.isLocked) return null
         val outcome = pullAutomatic(isDailyWorker = false)
+        if (outcome is PullOutcome.PermissionsMissing || (outcome is PullOutcome.Failure && stateStore.lastPullAt < now)) {
+            stateStore.lastResumeBlockedAt = System.currentTimeMillis()
+        }
         // [owner feedback, 2026-09-20] — launched AFTER the normal resume pull completes, and never
         // awaited, so the one-time historical `activity_source_apps` backfill never competes with
         // or blocks the foreground sync (see `backfillActivitySourceApps`'s own KDoc).
-        repoScope.launch { runCatchingCancellable { backfillActivitySourceApps() } }
+        // BATT-004/005 fix — only when the resume pull actually succeeded; a failed/permission-less
+        // resume has nothing for the backfill to read either.
+        if (outcome is PullOutcome.Success) {
+            repoScope.launch { runCatchingCancellable { backfillActivitySourceApps() } }
+        }
         return outcome
     }
 
     /** §6.3 cadence 2 — folded into the existing `WindowRefreshWorker`, no new periodic job. */
-    suspend fun pullDaily(): PullOutcome = pullAutomatic(isDailyWorker = true)
+    suspend fun pullDaily(): PullOutcome {
+        // BATT-002 fix — Health Connect rejects reads made while the app is in the background unless
+        // READ_HEALTH_DATA_IN_BACKGROUND is held, and the app deliberately doesn't request it (B-5).
+        // Without it every call in this pass would throw, burning up to 90 days of failing IPCs
+        // and (before the all-failed detection in `dayAggregate`) stamping a false "Last updated
+        // just now.". Skip cleanly instead: touch no status, token or lastPullAt, so the next
+        // foreground resume does the real work (including the back-sync sweep, see `sweep` in `pull`).
+        val granted = runCatchingCancellable { reader.grantedPermissions() }.getOrElse { emptySet() }
+        if (HealthPermissions.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND !in granted) {
+            Log.i(TAG, "pullDaily skipped: background Health Connect read permission not held")
+            return PullOutcome.PermissionsMissing
+        }
+        return pullAutomatic(isDailyWorker = true)
+    }
 
     /** B-1 fix — the shared entry point for both automatic cadences: a hard timeout, matching
      *  `HealthTabViewModel.refreshNow`'s own 20 s `withTimeoutOrNull` for the manual path. Without
      *  it, an unbounded window (a first pull, an expired token, a scope grow) could plausibly run
      *  past WorkManager's 10-minute execution ceiling, get stopped mid-pass, and retry into the
      *  same expensive pass again — the "app ate my battery overnight" shape the audit called out. */
-    private suspend fun pullAutomatic(isDailyWorker: Boolean): PullOutcome {
+    private suspend fun pullAutomatic(isDailyWorker: Boolean): PullOutcome = passMutex.withLock {
+        // Timeout starts after the lock is held, so waiting behind another pass can't itself
+        // count as a failed pull.
         val result = withTimeoutOrNull(AUTOMATIC_PULL_TIMEOUT_MILLIS) {
             pull(isManual = false, isDailyWorker = isDailyWorker)
         }
-        if (result != null) return result
+        if (result != null) return@withLock result
         Log.e(TAG, "automatic pull timed out after ${AUTOMATIC_PULL_TIMEOUT_MILLIS}ms")
         recordUnhandledException(TimeoutException("HealthRepository automatic pull timed out"))
         // Battery fix (finding #12) — this timeout cancels `pull()` mid-flight, so it never
@@ -155,11 +197,11 @@ class HealthRepository(
         stateStore.lastPullAt = System.currentTimeMillis()
         val msg = "Couldn't refresh your health data. Last updated ${lastUpdatedRelative()}."
         setStatus(msg, failed = true)
-        return PullOutcome.Failure(msg)
+        PullOutcome.Failure(msg)
     }
 
     /** §6.3's manual "Refresh now" row. */
-    suspend fun refreshNow(): PullOutcome = pull(isManual = true, isDailyWorker = false)
+    suspend fun refreshNow(): PullOutcome = passMutex.withLock { pull(isManual = true, isDailyWorker = false) }
 
     /** [owner feedback, 2026-09-20] — one-time backfill so every already-synced day (not just days
      *  touched by a future resync) gets `activity_source_apps` populated, without reopening B-1's
@@ -169,31 +211,35 @@ class HealthRepository(
      *  reuses the same `pullWindow` merge-aware upsert (`mergeHealthDay`) so it can only ever fill in
      *  a null `activitySourceApps`, never touch/overwrite any other field. Runs once, gated by
      *  `app_settings.activity_source_backfill_done` so it is never repeated on every app start. */
-    suspend fun backfillActivitySourceApps() {
+    suspend fun backfillActivitySourceApps() = passMutex.withLock {
         val settings = appSettingsRepository.getSettings()
-        if (settings.activitySourceBackfillDone) return
+        if (settings.activitySourceBackfillDone) return@withLock
         val earliest = database.healthDao().earliestLocalDate()
         if (earliest == null) {
             appSettingsRepository.setActivitySourceBackfillDone(true)
-            return
+            return@withLock
         }
         val start = LocalDate.parse(earliest)
         val today = LocalDate.now(zoneId)
         val granted = runCatchingCancellable { reader.grantedPermissions() }.getOrElse { emptySet() }
-        if (granted.isNotEmpty()) {
-            runCatchingCancellable { pullWindow(start, today, granted) }
+        // BATT-004 fix — "done" used to be set even when nothing was read (no grants, or the pass
+        // threw), so the backfill was silently abandoned forever. Only mark done on a pass that
+        // wrote at least one day; otherwise leave the flag for the next successful resume.
+        if (granted.isEmpty()) return@withLock
+        val pass = runCatchingCancellable {
+            pullWindow(start, today, granted).also { it.requireNotFullyFailed() }
         }
-        appSettingsRepository.setActivitySourceBackfillDone(true)
+        if (pass.isSuccess) appSettingsRepository.setActivitySourceBackfillDone(true)
     }
 
     /** §6.3's "Import my past data" — assumes the caller has already been granted
      *  `READ_HEALTH_DATA_HISTORY` (or accepts the shorter window if it hasn't). 365-day cap. */
-    suspend fun importPastData(): PullOutcome {
+    suspend fun importPastData(): PullOutcome = passMutex.withLock {
         val granted = runCatchingCancellable { reader.grantedPermissions() }.getOrElse {
             Log.e(TAG, "grantedPermissions failed", it); recordUnhandledException(it)
-            return PullOutcome.Failure("Couldn't import your past data. Try again.")
+            return@withLock PullOutcome.Failure("Couldn't import your past data. Try again.")
         }
-        if (granted.isEmpty()) return PullOutcome.PermissionsMissing
+        if (granted.isEmpty()) return@withLock PullOutcome.PermissionsMissing
         // H6 fix — without `READ_HEALTH_DATA_HISTORY`, Health Connect silently caps every read at
         // the last 30 days: `pullWindow` below still "succeeds" for days 31-365, it just returns
         // nothing for them, so the old unconditional success copy ("Imported your health history
@@ -209,7 +255,7 @@ class HealthRepository(
             r.requireNotFullyFailed()
             r
         }
-        return result.fold(
+        result.fold(
             onSuccess = { r ->
                 // HC-3 fix — only stamp `backfillThroughMillis` (which `importPastData`'s own
                 // success copy and, per item 5, the automatic window's floor both rely on) for a
@@ -249,7 +295,9 @@ class HealthRepository(
      *  cover exactly `lastPull → today`, no artificial floor). */
     private suspend fun pull(isManual: Boolean, isDailyWorker: Boolean): PullOutcome {
         val granted = runCatchingCancellable { reader.grantedPermissions() }.getOrElse {
-            Log.e(TAG, "grantedPermissions failed", it); recordUnhandledException(it)
+            // BATT-005 fix — only the user-initiated path reports to Crashlytics; an automatic pull
+            // hitting "Health Connect unavailable" is an expected state, not a crash-worthy event.
+            Log.e(TAG, "grantedPermissions failed", it); if (isManual) recordUnhandledException(it)
             val msg = "Couldn't refresh your health data. Check that Health Connect is still installed, then try again."
             if (isManual) setStatus(msg, failed = true)
             return PullOutcome.Failure(msg)
@@ -367,10 +415,18 @@ class HealthRepository(
                         val lastPull = stateStore.lastPullAt
                         val sinceLastPull = if (lastPull <= 0) today.minusDays(1)
                         else Instant.ofEpochMilli(lastPull).atZone(zoneId).toLocalDate()
-                        val since = (if (isDailyWorker) minOf(sinceLastPull, today.minusDays(7)) else sinceLastPull)
+                        // BATT-002 fix — the daily worker no longer reads Health Connect without the
+                        // background permission, so the sweep it used to own now also runs on the
+                        // first automatic foreground delta pull after >= SWEEP_INTERVAL_MILLIS.
+                        val sweep = shouldSweep(
+                            isDailyWorker, isManual, System.currentTimeMillis(),
+                            stateStore.lastBackSyncSweepAt, SWEEP_INTERVAL_MILLIS
+                        )
+                        val since = (if (sweep) minOf(sinceLastPull, today.minusDays(7)) else sinceLastPull)
                             .coerceAtLeast(automaticWindowFloor(today, hasHistoryAccess))
                         val r = pullWindow(since, today, granted)
                         r.requireNotFullyFailed()
+                        if (sweep && r.daysFailed == 0) stateStore.lastBackSyncSweepAt = System.currentTimeMillis()
                         stateStore.changesToken = changes.nextToken ?: token
                         PullAttempt(hasNewData = r.anyChanged, daysFailed = r.daysFailed, totalDays = r.totalDays)
                     }
@@ -519,19 +575,19 @@ class HealthRepository(
      *  ranked list. Recomputes every metric for the window for simplicity/correctness — safe because
      *  `mergeHealthDay` + `sameHealthDayPayload` make an unchanged metric a no-op write. Touches ONLY
      *  `health_days`/`health_sessions`/`health_weight_readings`. */
-    suspend fun reresolveSourcePreferences(): PullOutcome {
+    suspend fun reresolveSourcePreferences(): PullOutcome = passMutex.withLock {
         val earliest = database.healthDao().earliestLocalDate()
-            ?: return PullOutcome.Success(hasNewData = false)
+            ?: return@withLock PullOutcome.Success(hasNewData = false)
         val start = LocalDate.parse(earliest)
         val today = LocalDate.now(zoneId)
         val granted = runCatchingCancellable { reader.grantedPermissions() }.getOrElse { emptySet() }
-        if (granted.isEmpty()) return PullOutcome.PermissionsMissing
+        if (granted.isEmpty()) return@withLock PullOutcome.PermissionsMissing
         val result = runCatchingCancellable {
             val r = pullWindow(start, today, granted)
             r.requireNotFullyFailed()
             r
         }
-        return result.fold(
+        result.fold(
             onSuccess = { r ->
                 val partial = r.daysFailed > 0
                 val msg = if (partial) {
@@ -562,6 +618,11 @@ class HealthRepository(
         var daysChanged = 0
         var weightReadingsWritten = false
         val fetchedWeightIds = HashSet<String>()
+        // DATA-01 fix — true once any day's raw weight read was skipped or threw. An incomplete
+        // read is not proof the readings are gone, so it vetoes the stale-weight delete below.
+        var weightReadsIncomplete = false
+        // Report only the first per-day aggregate failure of this pass to Crashlytics (not up to 90).
+        val dayFailureReported = java.util.concurrent.atomic.AtomicBoolean(false)
 
         // Audit finding #1 fix (cloud data-loss): CloudSyncRepository's month-partitioned sync only
         // keeps the current/recent months' Room rows resident — an older month's rows are evicted
@@ -592,10 +653,11 @@ class HealthRepository(
 
         for (batch in allDates.chunked(DAY_FETCH_CONCURRENCY)) {
             val results = coroutineScope {
-                batch.map { d -> async { fetchDay(d, granted, now, prefs) } }.awaitAll()
+                batch.map { d -> async { fetchDay(d, granted, now, prefs, dayFailureReported) } }.awaitAll()
             }
             totalDays += results.size
             failedDays += results.count { it.failed }
+            if (results.any { !it.weightReadComplete }) weightReadsIncomplete = true
             daysWithRealData += results.count { r -> r.day?.let { !isEmptyHealthDay(it) } == true }
             val mergedDays = results.mapNotNull { it.day }
                 .map { day -> mergeHealthDay(existingByDate[day.localDate], day) }
@@ -627,7 +689,12 @@ class HealthRepository(
         // H2/H3 — was unguarded, so a session-read failure discarded the whole window's sessions
         // even though the days above (which upsert first) had already succeeded independently.
         var sessionsFailed = false
-        val exerciseSessions = runCatchingCancellable { reader.exerciseSessions(startInstant, endInstant) }.getOrElse { t ->
+        // BATT-006 fix — no binder call (and no Crashlytics non-fatal per pull) when the exercise
+        // permission isn't held. Counted as "failed" so the stale-session delete below stays off.
+        val exerciseSessions = if (HealthPermission.getReadPermission(ExerciseSessionRecord::class) !in granted) {
+            sessionsFailed = true
+            emptyList()
+        } else runCatchingCancellable { reader.exerciseSessions(startInstant, endInstant, granted) }.getOrElse { t ->
             Log.e(TAG, "exerciseSessions failed", t); recordUnhandledException(t)
             sessionsFailed = true
             emptyList()
@@ -648,7 +715,20 @@ class HealthRepository(
                 updatedAt = now
             )
         }
-        if (sessions.isNotEmpty()) database.healthDao().upsertSessions(sessions)
+        // BATT-007 fix — rewriting an identical row only re-stamped updatedAt and fired Room's
+        // InvalidationTracker (-> pendingPush + a full export/hash 45 s later). Write only rows
+        // that are new or differ in a stored column other than updatedAt.
+        val existingSessions = if (sessions.isEmpty()) emptyMap() else database.healthDao()
+            .getSessionsStartingBetween(startInstant.toEpochMilli(), endInstant.toEpochMilli())
+            .associateBy { it.id }
+        val changedSessions = sessions.filter { s ->
+            existingSessions[s.id]?.let { it.copy(updatedAt = 0L) == s.copy(updatedAt = 0L) } != true
+        }
+        // F-056: every write below (session upsert + both stale deletes) lands atomically, so a
+        // crash mid-reconcile can't leave a half-applied window. The Health Connect reads above
+        // stay OUTSIDE the transaction (no binder calls while a SQLite txn is held).
+        database.withTransaction {
+        if (changedSessions.isNotEmpty()) database.healthDao().upsertSessions(changedSessions)
         // D-3 fix — `sessionIdsStartingBetween` used to have zero call sites: a session deleted
         // upstream (in the band app) or re-synced under a new Health Connect id stayed in Room
         // forever. Only safe to conclude "gone" when this window's own session read actually
@@ -657,16 +737,24 @@ class HealthRepository(
             val existingSessionIds = database.healthDao()
                 .sessionIdsStartingBetween(startInstant.toEpochMilli(), endInstant.toEpochMilli())
             val staleSessionIds = existingSessionIds - sessions.map { it.id }.toSet()
-            if (staleSessionIds.isNotEmpty()) database.healthDao().deleteSessionsByIds(staleSessionIds)
+            // F-057: chunk so a huge stale set can't exceed SQLite's bound-variable limit.
+            staleSessionIds.chunked(STALE_DELETE_CHUNK).forEach { database.healthDao().deleteSessionsByIds(it) }
         }
         // D-3 fix — same reconciliation for weight readings, gated on the whole window's day reads
         // having succeeded (a per-day aggregate failure means that day's readings were never
         // re-observed this pass, so its ids must not be treated as "gone").
-        if (failedDays == 0) {
+        //
+        // DATA-01 fix — also gated on `!weightReadsIncomplete` (a swallowed read error / missing
+        // weight permission used to look identical to "no readings" and wiped the window's rows),
+        // and rows with a synthesized id (JSON/cloud-restored: "<date>:<millis>", see
+        // `mapDaysToHealth`) are never candidates — Health Connect can never return that id, so
+        // "not re-observed" says nothing about them.
+        if (failedDays == 0 && !weightReadsIncomplete) {
             val existingWeightIds = database.healthDao()
                 .weightReadingIdsBetween(startInstant.toEpochMilli(), endInstant.toEpochMilli())
-            val staleWeightIds = existingWeightIds - fetchedWeightIds
-            if (staleWeightIds.isNotEmpty()) database.healthDao().deleteWeightReadingsByIds(staleWeightIds)
+            val staleIds = staleWeightIds(existingWeightIds, fetchedWeightIds, failedDays, weightReadsIncomplete)
+            staleIds.chunked(STALE_DELETE_CHUNK).forEach { database.healthDao().deleteWeightReadingsByIds(it) }
+        }
         }
 
         return PullWindowResult(
@@ -674,7 +762,7 @@ class HealthRepository(
             daysWritten = totalDays - failedDays,
             daysFailed = failedDays,
             daysWithRealData = daysWithRealData,
-            anyChanged = daysChanged > 0 || sessions.isNotEmpty() || weightReadingsWritten,
+            anyChanged = daysChanged > 0 || changedSessions.isNotEmpty() || weightReadingsWritten,
             sessionsFailed = sessionsFailed
         )
     }
@@ -693,9 +781,14 @@ class HealthRepository(
     /** One day's worth of [pullWindow] work, extracted so it can run concurrently with its
      *  siblings inside a batch — see [pullWindow]'s KDoc for why. Same per-day error handling as
      *  before (H2/H3): an aggregate failure degrades this one day to "absent", never throws out. */
-    private data class DayFetchResult(val day: HealthDay?, val weightReadings: List<HealthWeightReading>, val failed: Boolean)
+    private data class DayFetchResult(
+        val day: HealthDay?,
+        val weightReadings: List<HealthWeightReading>,
+        val failed: Boolean,
+        val weightReadComplete: Boolean = true
+    )
 
-    private suspend fun fetchDay(d: LocalDate, granted: Set<String>, now: Long, prefs: SourcePreferences): DayFetchResult {
+    private suspend fun fetchDay(d: LocalDate, granted: Set<String>, now: Long, prefs: SourcePreferences, failureReported: java.util.concurrent.atomic.AtomicBoolean): DayFetchResult {
         val aggResult = runCatchingCancellable {
             reader.dayAggregate(
                 d, zoneId, granted,
@@ -706,11 +799,14 @@ class HealthRepository(
         val agg = aggResult.getOrNull()
         if (agg == null) {
             aggResult.exceptionOrNull()?.let { t ->
-                Log.e(TAG, "dayAggregate failed for $d", t); recordUnhandledException(t)
+                Log.e(TAG, "dayAggregate failed for $d", t)
+                if (failureReported.compareAndSet(false, true)) recordUnhandledException(t)
             }
-            return DayFetchResult(day = null, weightReadings = emptyList(), failed = true)
+            return DayFetchResult(day = null, weightReadings = emptyList(), failed = true, weightReadComplete = false)
         }
-        val sleep = runCatchingCancellable { reader.sleepForDay(d, zoneId) }.getOrNull()
+        // BATT-006 fix — skip the sleep read entirely when its permission isn't held.
+        val sleep = if (HealthPermission.getReadPermission(SleepSessionRecord::class) !in granted) null
+        else runCatchingCancellable { reader.sleepForDay(d, zoneId) }.getOrNull()
         val healthDay = HealthDay(
             localDate = d.format(ymd),
             steps = agg.steps?.toInt(),
@@ -750,7 +846,7 @@ class HealthRepository(
                 sourceApp = w.sourceApp
             )
         }
-        return DayFetchResult(healthDay, weightReadings, failed = false)
+        return DayFetchResult(healthDay, weightReadings, failed = false, weightReadComplete = agg.weightReadComplete)
     }
 
     private fun setStatus(message: String, failed: Boolean) {
@@ -803,6 +899,9 @@ class HealthRepository(
     private companion object {
         const val TAG = "HealthRepository"
         const val RESUME_THROTTLE_MILLIS = 15 * 60 * 1000L
+        const val RESUME_BLOCKED_BACKOFF_MILLIS = 5 * 60 * 1000L
+        const val STALE_DELETE_CHUNK = 500
+        const val SWEEP_INTERVAL_MILLIS = 20 * 60 * 60 * 1000L
         const val BACKFILL_CAP_DAYS = 365L
         // B-1 fix — see `automaticWindowFloor`'s KDoc: how deep an AUTOMATIC (non-import) pull is
         // ever allowed to go, regardless of how deep a prior explicit import reached.

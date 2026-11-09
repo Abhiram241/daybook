@@ -85,7 +85,11 @@ class HealthConnectReader(private val context: Context) {
         // the set of apps that contributed to the combined aggregate (steps/distance/calories/
         // heart rate/hydration), unioned with SpO2's own raw-record origins below — no extra
         // Health Connect call, both were already being read.
-        val activitySourceApps: List<String>
+        val activitySourceApps: List<String>,
+        // DATA-01 fix — false when the raw weight read was skipped (permission not held) or any
+        // candidate read threw. An incomplete read is NOT evidence the readings are gone, so the
+        // caller must not use it to delete previously stored weight rows.
+        val weightReadComplete: Boolean = true
     )
 
     /** One raw `WeightRecord` reading, HEALTH_VITALS_RICHNESS_PLAN.md §1/§3. */
@@ -144,12 +148,20 @@ class HealthConnectReader(private val context: Context) {
         // shares one call" property the old `groupBy { it.source }` had, extended to ranked lists.
         val bySameRanking = grantedSpecs.groupBy { it.ranked }
         val resolvedResultFor = HashMap<AggregateMetric<*>, AggregationResult?>()
+        // BATT-002 fix — an aggregate that THROWS used to be indistinguishable from "no data":
+        // when every call fails (e.g. a background read without the required permission) the day
+        // came back all-null, `requireNotFullyFailed` passed and the status read "Last updated
+        // just now.". Count attempts/failures so a day where every call threw is reported failed.
+        var aggregateCalls = 0
+        var aggregateFailures = 0
+        var lastAggregateError: Throwable? = null
         for ((ranked, specsInGroup) in bySameRanking) {
             val candidates: List<String?> = ranked.ifEmpty { listOf(null) }
             var remaining = specsInGroup.map { it.metric }.toMutableSet()
             for (candidate in candidates) {
                 if (remaining.isEmpty()) break
-                val result = runCatchingCancellable {
+                aggregateCalls++
+                val attempt = runCatchingCancellable {
                     client().aggregate(
                         AggregateRequest(
                             metrics = remaining.toSet(),
@@ -157,7 +169,12 @@ class HealthConnectReader(private val context: Context) {
                             dataOriginFilter = HealthSourcePriority.toDataOriginFilter(candidate)
                         )
                     )
-                }.getOrNull()
+                }
+                val result = attempt.getOrNull()
+                if (result == null) {
+                    aggregateFailures++
+                    lastAggregateError = attempt.exceptionOrNull()
+                }
                 if (result != null) {
                     val resolvedNow = remaining.filter { result.contains(it) }
                     resolvedNow.forEach { m -> resolvedResultFor[m] = result }
@@ -166,6 +183,9 @@ class HealthConnectReader(private val context: Context) {
                 // Metrics still in `remaining` after the LAST candidate stay unresolved (absent).
             }
         }
+        if (aggregateCalls > 0 && aggregateFailures == aggregateCalls) {
+            throw lastAggregateError ?: IllegalStateException("Every Health Connect aggregate call failed for $date")
+        }
         fun <T : Any> valueFor(metric: AggregateMetric<T>): T? =
             resolvedResultFor[metric]?.let { if (it.contains(metric)) it.get(metric) else null }
 
@@ -173,7 +193,7 @@ class HealthConnectReader(private val context: Context) {
         // records directly and average in Kotlin. Bounded to one day, so this is not the "raw
         // per-sample series" C7 forbids (§6.1.9) — it's a same-day average, the smallest possible
         // window, exactly like every other daily figure on this screen.
-        val spo2 = firstNonEmpty(OxygenSaturationRecord::class, filter, spo2Ranked)
+        val spo2 = firstNonEmpty(OxygenSaturationRecord::class, filter, spo2Ranked, granted).records
         val spo2Avg = if (spo2.isEmpty()) null else spo2.map { it.percentage.value }.average()
         // HEALTH_VITALS_RICHNESS_PLAN.md §3 — two more reductions over the same raw list already
         // read above for the average; no new Health Connect call.
@@ -183,7 +203,8 @@ class HealthConnectReader(private val context: Context) {
         // Weight, HEALTH_VITALS_RICHNESS_PLAN.md §3 — raw read (same idiom as OxygenSaturationRecord
         // and NutritionRecord just below) instead of WeightRecord.WEIGHT_AVG, so every reading is
         // available for [WeightReading] and the day's headline figure is the ACTUAL last reading.
-        val weightRecords = firstNonEmpty(WeightRecord::class, filter, weightRanked)
+        val weightRead = firstNonEmpty(WeightRecord::class, filter, weightRanked, granted)
+        val weightRecords = weightRead.records
         val weightReadings = weightRecords.map {
             WeightReading(
                 id = it.metadata.id,
@@ -197,7 +218,7 @@ class HealthConnectReader(private val context: Context) {
         // Nutrition read directly (not via the mixed-metric AggregateRequest above) so the day's
         // "From <app>" source label (§6.1.6) is attributed to the record that actually carries it,
         // rather than to whichever data origin happened to also write steps/heart-rate that day.
-        val nutritionRecords = firstNonEmpty(NutritionRecord::class, filter, nutritionRanked)
+        val nutritionRecords = firstNonEmpty(NutritionRecord::class, filter, nutritionRanked, granted).records
         val nutritionCalories = nutritionRecords.sumOf { it.energy?.inKilocalories ?: 0.0 }.takeIf { nutritionRecords.any { r -> r.energy != null } }
         val nutritionProtein = nutritionRecords.sumOf { it.protein?.inGrams ?: 0.0 }.takeIf { nutritionRecords.any { r -> r.protein != null } }
         val nutritionCarbs = nutritionRecords.sumOf { it.totalCarbohydrate?.inGrams ?: 0.0 }.takeIf { nutritionRecords.any { r -> r.totalCarbohydrate != null } }
@@ -234,7 +255,8 @@ class HealthConnectReader(private val context: Context) {
             nutritionCarbsGrams = nutritionCarbs,
             nutritionFatGrams = nutritionFat,
             nutritionSourceApp = nutritionSourceApp,
-            activitySourceApps = activitySourceApps
+            activitySourceApps = activitySourceApps,
+            weightReadComplete = weightRead.complete
         )
     }
 
@@ -245,19 +267,31 @@ class HealthConnectReader(private val context: Context) {
     private suspend fun <T : androidx.health.connect.client.records.Record> firstNonEmpty(
         recordType: kotlin.reflect.KClass<T>,
         filter: TimeRangeFilter,
-        ranked: List<String>
-    ): List<T> {
+        ranked: List<String>,
+        granted: Set<String>
+    ): RecordRead<T> {
+        // BATT-006 fix — a read for a type whose permission isn't held cannot succeed; skip the
+        // binder call. Reported as incomplete (not "empty") so callers never treat it as "gone".
+        if (HealthPermission.getReadPermission(recordType) !in granted) return RecordRead(emptyList(), complete = false)
         val candidates: List<String?> = ranked.ifEmpty { listOf(null) }
+        var complete = true
         for (candidate in candidates) {
-            val records = runCatchingCancellable {
+            val attempt = runCatchingCancellable {
                 client().readRecords(
                     ReadRecordsRequest(recordType, filter, dataOriginFilter = HealthSourcePriority.toDataOriginFilter(candidate))
                 ).records
-            }.getOrDefault(emptyList())
-            if (records.isNotEmpty()) return records
+            }
+            // DATA-01 fix — a thrown read used to collapse into "empty list", which the caller then
+            // treated as "no readings exist" and used to delete stored rows.
+            if (attempt.isFailure) { complete = false; continue }
+            val records = attempt.getOrThrow()
+            if (records.isNotEmpty()) return RecordRead(records, complete)
         }
-        return emptyList()
+        return RecordRead(emptyList(), complete)
     }
+
+    /** [complete] is false when the read was skipped or any candidate's read threw. */
+    private class RecordRead<T>(val records: List<T>, val complete: Boolean)
 
     /** [owner feedback round 2, 2026-09-20] — one data point selectable in the "Data source
      *  priority" settings pickers. Deliberately narrower than [AggregateMetric] groupings above:
@@ -414,21 +448,25 @@ class HealthConnectReader(private val context: Context) {
     )
 
     /** Every band-recorded workout in [start, end) — §6.4, never merged with `workout_sessions`. */
-    suspend fun exerciseSessions(start: Instant, end: Instant): List<ExerciseSessionData> {
+    suspend fun exerciseSessions(start: Instant, end: Instant, granted: Set<String>? = null): List<ExerciseSessionData> {
+        // BATT-006 fix — per-session aggregates only ask for the metrics whose read permission is
+        // held (an ungranted metric made every session's aggregate throw, swallowed per session).
+        // `granted == null` keeps the old "ask for all three" behavior for any other caller.
+        val sessionMetrics = listOf(
+            ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL to HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class),
+            DistanceRecord.DISTANCE_TOTAL to HealthPermission.getReadPermission(DistanceRecord::class),
+            HeartRateRecord.BPM_AVG to HealthPermission.getReadPermission(HeartRateRecord::class)
+        ).filter { granted == null || it.second in granted }.map { it.first }.toSet()
         val sessions = client().readRecords(
             ReadRecordsRequest(ExerciseSessionRecord::class, TimeRangeFilter.between(start, end))
         ).records
         return sessions.map { s ->
             // Per-session aggregates (calories/distance/avg HR) — one bounded aggregate call per
             // session, scoped to that session's own [start,end), not a raw sample read.
-            val agg = runCatchingCancellable {
+            val agg = if (sessionMetrics.isEmpty()) null else runCatchingCancellable {
                 client().aggregate(
                     AggregateRequest(
-                        metrics = setOf(
-                            ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL,
-                            DistanceRecord.DISTANCE_TOTAL,
-                            HeartRateRecord.BPM_AVG
-                        ),
+                        metrics = sessionMetrics,
                         timeRangeFilter = TimeRangeFilter.between(s.startTime, s.endTime)
                     )
                 )

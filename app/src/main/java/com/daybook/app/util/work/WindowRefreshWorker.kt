@@ -13,6 +13,7 @@ import com.daybook.app.data.HealthRepository
 import com.daybook.app.data.OccurrenceScheduler
 import com.daybook.app.data.WorkoutRepository
 import com.daybook.app.data.sync.CloudSyncRepository
+import com.daybook.app.util.runCatchingCancellable
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.util.concurrent.TimeUnit
@@ -39,29 +40,36 @@ class WindowRefreshWorker @AssistedInject constructor(
         scheduler.syncAll()
         // v0.5.3 Phase 1 (S3): month eviction now runs here (off the hot push path) — plus, in a
         // later phase, the retention sweep.
-        runCatching { cloudSync.runMaintenance() }
+        // BATT-011 fix — cancellable variants: plain `runCatching` boxed the CancellationException of a
+        // stopped worker (constraint lost / 10-minute limit) and carried on into the next step.
+        runCatchingCancellable { cloudSync.runMaintenance() }
         // Round B (§6.3 cadence 2) — the daily Health Connect pull is folded into this existing
         // worker rather than a new `HealthPullWorker` (C7 — one fewer scheduled job). Failure-inert
         // and silent-but-visible: HealthRepository already records the outcome to its own status
         // line (C9.4); a failure here must not fail the whole window-refresh pass.
-        runCatching { healthRepository.pullDaily() }
+        runCatchingCancellable { healthRepository.pullDaily() }
         // Item 12 — cheap insurance against every explicit cleanup path above missing a photo
         // file (a crash between the row delete and the file delete, or one of the bulk-wipe/
         // eviction paths that only clean up rows and rely on this sweep for the files — see
         // `WorkoutPhotoStore.sweepOrphans`'s KDoc).
-        runCatching { workoutRepository.sweepOrphanedSessionPhotos() }
+        runCatchingCancellable { workoutRepository.sweepOrphanedSessionPhotos() }
         Result.success()
+    } catch (c: kotlinx.coroutines.CancellationException) {
+        throw c
     } catch (t: Throwable) {
         Log.e(TAG, "window refresh failed", t)
         // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 10 (C-18) — the second of the two named
         // "AlarmReceiver/worker catch(Throwable)" sites the plan calls out.
         com.daybook.app.util.recordUnhandledException(t)
-        Result.retry()
+        // BATT-011 fix — a persistent failure used to retry with exponential backoff forever, each
+        // attempt repeating the whole sequence. A periodic worker runs again next period anyway.
+        if (retryOrGiveUp(runAttemptCount, MAX_RETRIES) == RetryDecision.GIVE_UP) Result.success() else Result.retry()
     }
 
     companion object {
         private const val TAG = "WindowRefreshWorker"
         private const val UNIQUE_NAME = "daybook-window-refresh"
+        private const val MAX_RETRIES = 3
 
         /** Idempotent: safe to call from every process start / reboot. */
         fun enqueue(context: Context) {

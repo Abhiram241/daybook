@@ -76,7 +76,6 @@ class WorkoutSettingsViewModel @Inject constructor(
 
     // ------------------------------------------------------------------- Round B (Health Connect)
 
-    private val _healthRefreshTick = MutableStateFlow(0)
     private val _healthGrantedCount = MutableStateFlow(0)
     private val _healthMissingLabels = MutableStateFlow<List<String>>(emptyList())
     private val _healthActionResult = MutableStateFlow<String?>(null)
@@ -135,14 +134,31 @@ class WorkoutSettingsViewModel @Inject constructor(
     // Owner feedback round 3 (2026-09-20) — single-pick setters above replaced by ranked-list
     // setters. Saving triggers a full-history re-resolution (not just a delta refresh) so the new
     // priority applies to already-synced past days too, not just future syncs.
-    fun setHealthSourceStepsRanked(ranked: List<String>) = safeLaunch { repo.setHealthSourceStepsRanked(ranked); reresolveSourceNow() }
-    fun setHealthSourceDistanceRanked(ranked: List<String>) = safeLaunch { repo.setHealthSourceDistanceRanked(ranked); reresolveSourceNow() }
-    fun setHealthSourceCaloriesRanked(ranked: List<String>) = safeLaunch { repo.setHealthSourceCaloriesRanked(ranked); reresolveSourceNow() }
-    fun setHealthSourceHeartRateRanked(ranked: List<String>) = safeLaunch { repo.setHealthSourceHeartRateRanked(ranked); reresolveSourceNow() }
-    fun setHealthSourceSpo2Ranked(ranked: List<String>) = safeLaunch { repo.setHealthSourceSpo2Ranked(ranked); reresolveSourceNow() }
-    fun setHealthSourceHydrationRanked(ranked: List<String>) = safeLaunch { repo.setHealthSourceHydrationRanked(ranked); reresolveSourceNow() }
-    fun setHealthSourceWeightRanked(ranked: List<String>) = safeLaunch { repo.setHealthSourceWeightRanked(ranked); reresolveSourceNow() }
-    fun setHealthSourceNutritionRanked(ranked: List<String>) = safeLaunch { repo.setHealthSourceNutritionRanked(ranked); reresolveSourceNow() }
+    fun setHealthSourceStepsRanked(ranked: List<String>) = saveRankedAndReresolve { repo.setHealthSourceStepsRanked(ranked) }
+    fun setHealthSourceDistanceRanked(ranked: List<String>) = saveRankedAndReresolve { repo.setHealthSourceDistanceRanked(ranked) }
+    fun setHealthSourceCaloriesRanked(ranked: List<String>) = saveRankedAndReresolve { repo.setHealthSourceCaloriesRanked(ranked) }
+    fun setHealthSourceHeartRateRanked(ranked: List<String>) = saveRankedAndReresolve { repo.setHealthSourceHeartRateRanked(ranked) }
+    fun setHealthSourceSpo2Ranked(ranked: List<String>) = saveRankedAndReresolve { repo.setHealthSourceSpo2Ranked(ranked) }
+    fun setHealthSourceHydrationRanked(ranked: List<String>) = saveRankedAndReresolve { repo.setHealthSourceHydrationRanked(ranked) }
+    fun setHealthSourceWeightRanked(ranked: List<String>) = saveRankedAndReresolve { repo.setHealthSourceWeightRanked(ranked) }
+    fun setHealthSourceNutritionRanked(ranked: List<String>) = saveRankedAndReresolve { repo.setHealthSourceNutritionRanked(ranked) }
+
+    private var reresolveJob: kotlinx.coroutines.Job? = null
+
+    /** BATT-001 fix — persist the choice immediately, but coalesce the full-history re-resolve: the
+     *  ranked-source sheet calls the setters on every reorder/add/remove tap, and each tap used to
+     *  start its own uncancellable pass over the entire stored history. Now a newer tap cancels the
+     *  pending/in-flight pass and only the last one (after a short quiet period) actually runs. */
+    private fun saveRankedAndReresolve(save: suspend () -> Unit) {
+        safeLaunch {
+            save()
+            reresolveJob?.cancel()
+            reresolveJob = safeLaunch {
+                kotlinx.coroutines.delay(RERESOLVE_DEBOUNCE_MILLIS)
+                reresolveSourceNow()
+            }
+        }
+    }
 
     /** Same busy/result plumbing as [refreshHealthNow], but calls the full-history re-resolution
      *  instead of a delta pull — see `HealthRepository.reresolveSourcePreferences`'s KDoc. */
@@ -302,3 +318,6 @@ class WorkoutSettingsViewModel @Inject constructor(
         }
     }
 }
+
+/** BATT-001 fix — quiet period before the full-history source re-resolve starts. */
+private const val RERESOLVE_DEBOUNCE_MILLIS = 800L

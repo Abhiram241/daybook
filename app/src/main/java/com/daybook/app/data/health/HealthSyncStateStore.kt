@@ -43,6 +43,19 @@ class HealthSyncStateStore(ctx: Context) {
         get() = prefs.getLong(KEY_LAST_PULL_AT, 0L)
         set(v) = prefs.edit().putLong(KEY_LAST_PULL_AT, v).apply()
 
+    /** BATT-005 fix — epoch millis of the last resume pull that found Health Connect unusable
+     *  (no grants / unavailable), so `pullOnResume` can back off instead of re-running the grant
+     *  IPC on every resume. Deliberately separate from [lastPullAt], which means "last data
+     *  refresh" and feeds the "Last updated Xm ago" copy. */
+    var lastResumeBlockedAt: Long
+        get() = prefs.getLong(KEY_LAST_RESUME_BLOCKED_AT, 0L)
+        set(v) = prefs.edit().putLong(KEY_LAST_RESUME_BLOCKED_AT, v).apply()
+
+    /** BATT-002 fix — epoch millis of the last trailing-7-day back-sync sweep (see `pull`). */
+    var lastBackSyncSweepAt: Long
+        get() = prefs.getLong(KEY_LAST_BACK_SYNC_SWEEP_AT, 0L)
+        set(v) = prefs.edit().putLong(KEY_LAST_BACK_SYNC_SWEEP_AT, v).apply()
+
     /** Epoch millis of the last time a changes-token expiry forced a full 30-day re-read (§6.3),
      *  surfaced as "Rebuilt your health history <relative time>." when within the last 24h. */
     var lastFullResyncAt: Long
@@ -113,6 +126,8 @@ class HealthSyncStateStore(ctx: Context) {
             .putLong(KEY_LAST_PULL_AT, 0L)
             .putLong(KEY_LAST_FULL_RESYNC_AT, 0L)
             .putLong(KEY_BACKFILL_THROUGH, 0L)
+            .putLong(KEY_LAST_RESUME_BLOCKED_AT, 0L)
+            .putLong(KEY_LAST_BACK_SYNC_SWEEP_AT, 0L)
             .apply()
     }
 
@@ -122,6 +137,8 @@ class HealthSyncStateStore(ctx: Context) {
         const val KEY_LAST_PULL_AT = "health_last_pull_at"
         const val KEY_LAST_FULL_RESYNC_AT = "health_last_full_resync_at"
         const val KEY_BACKFILL_THROUGH = "health_backfill_through"
+        const val KEY_LAST_RESUME_BLOCKED_AT = "health_last_resume_blocked_at"
+        const val KEY_LAST_BACK_SYNC_SWEEP_AT = "health_last_back_sync_sweep_at"
         const val KEY_BG_PERMISSION_DENIED = "health_bg_permission_denied"
         const val KEY_LAST_STATUS = "health_last_status_message"
         const val KEY_LAST_STATUS_FAILED = "health_last_status_failed"
