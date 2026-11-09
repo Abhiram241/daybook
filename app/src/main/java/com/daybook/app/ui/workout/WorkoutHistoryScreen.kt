@@ -120,6 +120,13 @@ fun WorkoutHistoryScreen(
     val actionToken by viewModel.actionToken.collectAsStateWithLifecycle()
     val actionText by viewModel.actionText.collectAsStateWithLifecycle()
     val newSessionId by viewModel.newSessionId.collectAsStateWithLifecycle()
+    val stretchSections by viewModel.stretchSections.collectAsStateWithLifecycle()
+    val stretchRunCount by viewModel.stretchRunCount.collectAsStateWithLifecycle()
+    var stretchDetail by remember { mutableStateOf<com.daybook.app.data.model.StretchRun?>(null) }
+    var stretchOverflow by remember { mutableStateOf<com.daybook.app.data.model.StretchRun?>(null) }
+    // Stretch runs have no exercises/muscles: hide them while either filter or muscle grouping is on.
+    val showStretches = selectedExercise == null && selectedMuscleGroupFilter == null &&
+        groupingMode == HistoryGroupingMode.DATE
 
     var overflowFor by remember { mutableStateOf<WorkoutSession?>(null) }
     var renaming by remember { mutableStateOf<WorkoutSession?>(null) }
@@ -135,7 +142,7 @@ fun WorkoutHistoryScreen(
         Column(Modifier.fillMaxSize()) {
             ScreenHeader(
                 title = "History",
-                subtitle = "${sessions.size} workouts",
+                subtitle = if (stretchRunCount > 0) "${sessions.size} workouts · $stretchRunCount stretch runs" else "${sessions.size} workouts",
                 actions = {
                     // UI fix (AUDIT_2026-09-20.md §3) — History had no settings entry point at all.
                     // Same Tonal/Lg style as the Health tab's gear (added alongside its existing
@@ -149,7 +156,7 @@ fun WorkoutHistoryScreen(
                     )
                 }
             )
-            if (sessions.isEmpty()) {
+            if (sessions.isEmpty() && stretchRunCount == 0) {
                 EmptyState(
                     icon = workoutIcon,
                     title = "No workouts yet",
@@ -175,7 +182,7 @@ fun WorkoutHistoryScreen(
                     groupingMode = groupingMode,
                     onSetGroupingMode = { viewModel.setGroupingMode(it) }
                 )
-                if (sections.isEmpty()) {
+                if (sections.isEmpty() && !(showStretches && stretchSections.isNotEmpty())) {
                     EmptyState(
                         icon = DaybookIcons.Category,
                         title = "No matching workouts",
@@ -189,8 +196,20 @@ fun WorkoutHistoryScreen(
                     )
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = contentPadding) {
-                        sections.forEach { (label, rows) ->
-                            item { SectionHeader(label) }
+                        val stretchByLabel = if (showStretches) stretchSections.toMap() else emptyMap()
+                        val workoutByLabel = sections.toMap()
+                        val labels = if (showStretches) {
+                            com.daybook.app.data.stretch.mergeSectionLabels(
+                                sections.map { (l, r) -> l to (r.firstOrNull()?.session?.localDate ?: "") },
+                                stretchSections.map { (l, r) -> l to (r.firstOrNull()?.localDate ?: "") }
+                            )
+                        } else sections.map { it.first }
+                        labels.forEach { label ->
+                            val rows = workoutByLabel[label].orEmpty()
+                            item(key = "hdr-$label") { SectionHeader(label) }
+                            items(stretchByLabel[label].orEmpty(), key = { "stretch-${it.id}" }, contentType = { "stretch" }) { run ->
+                                StretchRunRow(run, onClick = { stretchDetail = run }, onOverflow = { stretchOverflow = run })
+                            }
                             items(rows, key = { it.session.id }, contentType = { "session" }) { row ->
                                 SessionRow(
                                     row = row,
@@ -235,6 +254,28 @@ fun WorkoutHistoryScreen(
             }
         )
     )
+
+    val stretchMenuTarget = stretchOverflow
+    BottomSheetMenu(
+        visible = stretchMenuTarget != null,
+        onDismiss = { stretchOverflow = null },
+        actions = listOfNotNull(
+            stretchMenuTarget?.let {
+                SheetAction(Icons.Filled.MoreVert, "Delete", destructive = true) {
+                    viewModel.deleteStretchRun(it.id); stretchOverflow = null
+                }
+            }
+        )
+    )
+    stretchDetail?.let { run ->
+        DaybookAlertDialog(
+            onDismissRequest = { stretchDetail = null },
+            title = com.daybook.app.data.stretch.stretchRunTitle(run),
+            text = { StretchRunDetail(run) },
+            confirmLabel = "Close",
+            onConfirm = { stretchDetail = null }
+        )
+    }
 
     val renameTarget = renaming
     if (renameTarget != null) {
@@ -406,6 +447,45 @@ private fun ExerciseFilterSheet(
             }
             Spacer(Modifier.height(8.dp))
         }
+    }
+}
+
+/** S6: one stretch-run History row, same card style as a workout row. */
+@Composable
+private fun StretchRunRow(
+    run: com.daybook.app.data.model.StretchRun,
+    onClick: () -> Unit,
+    onOverflow: () -> Unit
+) {
+    val tint = CardTints.Neutral
+    SoftCard(tint = tint, onClick = onClick, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    com.daybook.app.data.stretch.stretchRunTitle(run),
+                    style = DaybookText.CardTitle, color = tint.onFill, maxLines = 1
+                )
+                Text("Stretching · ${run.localDate}", style = DaybookText.Caption, color = tint.onFillMuted)
+                Text(
+                    com.daybook.app.data.stretch.stretchRunSummaryLine(run),
+                    style = DaybookText.Caption, color = tint.onFillMuted
+                )
+            }
+            Spacer(Modifier.width(Spacing.xs))
+            CircleIconButton(icon = Icons.Filled.MoreVert, contentDescription = "More", onClick = onOverflow)
+        }
+    }
+}
+
+@Composable
+private fun StretchRunDetail(run: com.daybook.app.data.model.StretchRun) {
+    Column {
+        Text("Stretching · ${run.localDate}", style = DaybookText.Caption)
+        Spacer(Modifier.height(6.dp))
+        Text("Status: ${com.daybook.app.data.stretch.stretchStatusLabel(run)}")
+        Text("Elapsed: ${com.daybook.app.data.stretch.formatStretchElapsed(run.activeSeconds)}")
+        Text("Planned: ${com.daybook.app.data.stretch.formatStretchElapsed(run.plannedSeconds)}")
+        Text("Done: ${com.daybook.app.data.stretch.stretchProgressLabel(run)}")
     }
 }
 

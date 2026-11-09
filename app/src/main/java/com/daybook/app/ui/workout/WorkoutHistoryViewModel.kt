@@ -51,8 +51,30 @@ enum class HistoryGroupingMode { DATE, MUSCLE }
 @HiltViewModel
 class WorkoutHistoryViewModel @Inject constructor(
     private val repo: WorkoutRepository,
-    private val appSettingsRepository: AppSettingsRepository
+    private val appSettingsRepository: AppSettingsRepository,
+    private val stretchRepository: com.daybook.app.data.StretchRepository
 ) : ViewModel() {
+
+    // ---- S6: stretch runs, bucketed with the same date sections as workouts ----
+    private val stretchRuns = stretchRepository.observeRuns()
+        .flowOn(Dispatchers.Default)
+        .catch { recordUnhandledException(it); emit(emptyList()) }
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList<com.daybook.app.data.model.StretchRun>())
+
+    /** Stretch runs bucketed by the same labels as [sections] (date mode only). */
+    val stretchSections = combine(stretchRuns, appSettingsRepository.observeSettings().map { it.weekStart }) { runs, ws ->
+        bucketByHistorySection(runs, { it.localDate }, LocalDate.now(), ws)
+    }.flowOn(Dispatchers.Default)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val stretchRunCount = stretchRuns.map { it.size }
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    fun deleteStretchRun(id: String) = safeLaunch {
+        runCatching { stretchRepository.deleteRun(id) }
+            .onSuccess { _deletedToken.value++ }
+            .onFailure { com.daybook.app.util.recordUnhandledException(it) }
+    }
 
     /** One row's worth of pre-resolved display data — the aggregate and thumbnail are looked up
      *  via page-wide batch queries (§2.4), never per row. */
