@@ -82,19 +82,31 @@ class CallModeWatcher(
 
     fun register() {
         if (android.os.Build.VERSION.SDK_INT < 31 || listener != null) return
-        val l = AudioManager.OnModeChangedListener { mode ->
-            if (AudioEventMapping.isCallMode(mode)) send(AudioEventMapping.forCall())
-        }
-        listener = l
-        runCatching { audio.addOnModeChangedListener(java.util.concurrent.Executor { it.run() }, l) }
+        listener = Api31.register(audio, send)
         // A call may already be ringing at start.
         if (AudioEventMapping.isCallMode(audio.mode)) send(AudioEventMapping.forCall())
     }
 
     fun unregister() {
-        val l = listener as? AudioManager.OnModeChangedListener ?: return
+        val l = listener ?: return
         listener = null
-        runCatching { audio.removeOnModeChangedListener(l) }
+        if (android.os.Build.VERSION.SDK_INT >= 31) Api31.unregister(audio, l)
+    }
+
+    /** API 31+ listener kept in its own object so older devices never load these classes. */
+    @androidx.annotation.RequiresApi(31)
+    private object Api31 {
+        fun register(audio: AudioManager, send: (StretchEvent) -> Unit): Any {
+            val l = AudioManager.OnModeChangedListener { mode ->
+                if (AudioEventMapping.isCallMode(mode)) send(AudioEventMapping.forCall())
+            }
+            runCatching { audio.addOnModeChangedListener(java.util.concurrent.Executor { it.run() }, l) }
+            return l
+        }
+
+        fun unregister(audio: AudioManager, l: Any) {
+            (l as? AudioManager.OnModeChangedListener)?.let { runCatching { audio.removeOnModeChangedListener(it) } }
+        }
     }
 }
 
