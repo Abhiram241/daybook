@@ -464,7 +464,14 @@ data class AppSettings(
     @ColumnInfo(name = "hydration_reminder_time", defaultValue = "21:00") val hydrationReminderTime: String = "21:00",
     /** The `food_med_tasks.id` of the system-managed Hydration Intake reminder, once created. Null
      *  before that/if hydration has never been enabled since this round. */
-    @ColumnInfo(name = "hydration_task_id") val hydrationTaskId: String? = null
+    @ColumnInfo(name = "hydration_task_id") val hydrationTaskId: String? = null,
+
+    // Cooldown / notification break (DB v39). DEVICE-LOCAL: NOT synced, NOT in BackupModel,
+    // NOT in ContentHash — same treatment as every app_settings column since v16.
+    /** User's chosen break length in days (1–30). Remembered for the slider. Default 7. */
+    @ColumnInfo(name = "cooldown_days", defaultValue = "7") val cooldownDays: Int = 7,
+    /** Epoch-millis when the current break ends; 0 = no break active. */
+    @ColumnInfo(name = "cooldown_until_epoch", defaultValue = "0") val cooldownUntilEpoch: Long = 0L
 )
 
 /**

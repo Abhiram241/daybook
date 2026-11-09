@@ -437,6 +437,11 @@ class HomeViewModel @Inject constructor(
         hydrationDialogCfg.map { it.unit }.distinctUntilChanged()
             .catch { com.daybook.app.util.recordUnhandledException(it) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "L")
 
+    /** True while a notification break is active. Used by HomeScreen for the banner. */
+    val cooldownActive: StateFlow<Boolean> = settingsRepository.isCooldownActive()
+        .catch { emit(false) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     /** The selected day's currently-logged water amount, for pre-filling the dialog. */
     fun observeHydrationDay(date: LocalDate) = hydrationRepository.observeDay(date)
 

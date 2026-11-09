@@ -235,4 +235,11 @@ interface AppSettingsDao {
     suspend fun updateHydrationReminderTime(v: String)
     @Query("UPDATE app_settings SET hydration_task_id = :v WHERE id = 1")
     suspend fun updateHydrationTaskId(v: String?)
+
+    // Cooldown / notification break (DB v39).
+    @Query("UPDATE app_settings SET cooldown_days = :days WHERE id = 1")
+    suspend fun updateCooldownDays(days: Int)
+
+    @Query("UPDATE app_settings SET cooldown_until_epoch = :epochMillis WHERE id = 1")
+    suspend fun updateCooldownUntilEpoch(epochMillis: Long)
 }

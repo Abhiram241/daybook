@@ -77,7 +77,7 @@ import com.daybook.app.util.enums.Converters
     // list. Two additive `app_settings` columns (MIGRATION_36_37) — Hydration-as-Intake reminder
     // time/task id. Two additive `workout_session_photos` columns (MIGRATION_37_38) — Firebase
     // Storage backup (cloud_path/cloud_uploaded_at). See SOURCE_PRIORITY_AND_HYDRATION_PLAN.md.
-], version = 38, exportSchema = true)
+], version = 39, exportSchema = true)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun habitDao(): HabitDao

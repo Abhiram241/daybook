@@ -349,9 +349,18 @@ class WorkoutSessionViewModel @Inject constructor(
     fun addExercises(exerciseIds: List<String>) = safeLaunch {
         for (id in exerciseIds) repo.addExerciseToSession(sessionId, id)
     }
-    fun removeExercise(blockId: String) = safeLaunch { repo.removeExerciseFromSession(blockId) }
-    fun setExerciseNotes(blockId: String, notes: String) = safeLaunch { repo.setExerciseNotes(blockId, notes) }
-    fun setExerciseRest(blockId: String, restSeconds: Int?) = safeLaunch { repo.setExerciseRest(blockId, restSeconds) }
+    fun removeExercise(blockId: String) = safeLaunch {
+        runCatching { repo.removeExerciseFromSession(blockId) }
+            .onFailure { _errorMessage.value = "Couldn't remove that exercise."; _errorToken.value++ }
+    }
+    fun setExerciseNotes(blockId: String, notes: String) = safeLaunch {
+        runCatching { repo.setExerciseNotes(blockId, notes) }
+            .onFailure { _errorMessage.value = "Couldn't save those notes."; _errorToken.value++ }
+    }
+    fun setExerciseRest(blockId: String, restSeconds: Int?) = safeLaunch {
+        runCatching { repo.setExerciseRest(blockId, restSeconds) }
+            .onFailure { _errorMessage.value = "Couldn't update the rest timer."; _errorToken.value++ }
+    }
 
     /** Feature addition — "I forgot to end this on time": lets the duration ring be corrected
      *  before Finish. Re-anchors the session's `startedAt`; the ticker keeps running afterwards.
@@ -371,12 +380,16 @@ class WorkoutSessionViewModel @Inject constructor(
 
     fun addSet(blockId: String, exerciseId: String) = safeLaunch {
         val previous = state.value.blocks.firstOrNull { it.block.id == blockId }?.previous ?: emptyMap()
-        repo.addSet(blockId, sessionId, exerciseId, previous)
+        runCatching { repo.addSet(blockId, sessionId, exerciseId, previous) }
+            .onFailure { _errorMessage.value = "Couldn't add that set."; _errorToken.value++ }
     }
 
     /** §2.9 — wires up the previously-dead `WorkoutRepository.reorderExercises`: the session
      *  screen's per-block up/down move buttons pass the whole block list, reordered. */
-    fun reorderExercises(orderedBlockIds: List<String>) = safeLaunch { repo.reorderExercises(orderedBlockIds) }
+    fun reorderExercises(orderedBlockIds: List<String>) = safeLaunch {
+        runCatching { repo.reorderExercises(orderedBlockIds) }
+            .onFailure { _errorMessage.value = "Couldn't reorder exercises."; _errorToken.value++ }
+    }
 
     // §2.13 fix — column-scoped commits instead of a whole-row `updateSet(set.copy(...))` built
     // from a stale composition-time snapshot, so a set-cell commit can't clobber a concurrent
@@ -391,9 +404,13 @@ class WorkoutSessionViewModel @Inject constructor(
     // `onToggleComplete`'s un-complete branch already applies. A no-op when no rest is running.
     fun deleteSet(id: String) = safeLaunch {
         cancelRest()
-        repo.deleteSet(id)
+        runCatching { repo.deleteSet(id) }
+            .onFailure { _errorMessage.value = "Couldn't delete that set."; _errorToken.value++ }
     }
-    fun toggleSetComplete(id: String) = safeLaunch { repo.toggleSetComplete(id) }
+    fun toggleSetComplete(id: String) = safeLaunch {
+        runCatching { repo.toggleSetComplete(id) }
+            .onFailure { _errorMessage.value = "Couldn't update that set."; _errorToken.value++ }
+    }
 
     private val _finished = MutableStateFlow(false)
     val finished = _finished.asStateFlow()
@@ -419,7 +436,8 @@ class WorkoutSessionViewModel @Inject constructor(
     fun discard() = safeLaunch {
         // Item 4 — same reasoning as `finish()`.
         cancelRest()
-        repo.discardSession(sessionId)
+        runCatching { repo.discardSession(sessionId) }
+            .onFailure { _errorMessage.value = "Couldn't discard that workout."; _errorToken.value++; return@safeLaunch }
         _finished.value = true
     }
 

@@ -185,6 +185,29 @@ class AppSettingsRepository @Inject constructor(
     suspend fun setHydrationReminderTime(hhmm: String) { ensureRow(); database.appSettingsDao().updateHydrationReminderTime(hhmm) }
     suspend fun setHydrationTaskId(id: String?) { ensureRow(); database.appSettingsDao().updateHydrationTaskId(id) }
 
+    // Cooldown / notification break (DB v39).
+
+    /**
+     * Starts a notification break: persists [days] as the slider memory and sets
+     * [AppSettings.cooldownUntilEpoch] to `now + days × 86 400 000 ms`.
+     */
+    suspend fun startCooldown(days: Int) {
+        ensureRow()
+        val until = System.currentTimeMillis() + days * 86_400_000L
+        database.appSettingsDao().updateCooldownDays(days)
+        database.appSettingsDao().updateCooldownUntilEpoch(until)
+    }
+
+    /** Ends any active break immediately (sets cooldown_until_epoch = 0). */
+    suspend fun clearCooldown() {
+        ensureRow()
+        database.appSettingsDao().updateCooldownUntilEpoch(0L)
+    }
+
+    /** True while a break is currently active. Emits false once the epoch is reached. */
+    fun isCooldownActive(): Flow<Boolean> =
+        observeSettings().map { it.cooldownUntilEpoch > System.currentTimeMillis() }
+
     /** Reactive settings stream — re-emits whenever the single settings row changes. */
     fun observeSettings(): Flow<AppSettings> =
         database.appSettingsDao().observeSettings().map { it ?: AppSettings() }

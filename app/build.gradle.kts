@@ -31,7 +31,7 @@ android {
         applicationId = "com.daybook.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 58          // v0.8.0 build 58 (2026-09-27) — correctness/battery audit round
+        versionCode = 59          // v0.8.0 build 58 (2026-09-27) — correctness/battery audit round
                                    // (no new features): fixed a real cloud data-loss bug where
                                    // writing into an evicted month (import past health data, an AI
                                    // daily summary, logging hydration for an old date) could replace

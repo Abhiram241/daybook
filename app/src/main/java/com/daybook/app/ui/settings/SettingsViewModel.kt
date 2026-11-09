@@ -303,6 +303,15 @@ class SettingsViewModel @Inject constructor(
     fun setQuietStart(t: LocalTime) { safeLaunch { settingsRepository.setQuietStart(t.format(DateTimeFormatter.ofPattern("HH:mm"))); reArm() } }
     fun setQuietEnd(t: LocalTime) { safeLaunch { settingsRepository.setQuietEnd(t.format(DateTimeFormatter.ofPattern("HH:mm"))); reArm() } }
 
+    // Cooldown / notification break.
+    val cooldownDays: StateFlow<Int> = col({ it.cooldownDays }, 7)
+    val cooldownUntilEpoch: StateFlow<Long> = col({ it.cooldownUntilEpoch }, 0L)
+    val isCooldownActive: StateFlow<Boolean> = settingsRepository.isCooldownActive()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    fun startCooldown(days: Int) = safeLaunch { settingsRepository.startCooldown(days) }
+    fun clearCooldown() = safeLaunch { settingsRepository.clearCooldown() }
+
     // rec 6 — streak display
     val streakMode: StateFlow<String> = col({ it.streakMode }, "STRICT")
     val showStreaks: StateFlow<Boolean> = col({ it.showStreaks }, true)

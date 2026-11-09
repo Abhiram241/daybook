@@ -105,6 +105,9 @@ fun HomeScreen(
     val hydrationGoalMl by viewModel.hydrationGoalMl.collectAsStateWithLifecycle()
     val hydrationUnit by viewModel.hydrationUnit.collectAsStateWithLifecycle()
 
+    val cooldownActive by viewModel.cooldownActive.collectAsStateWithLifecycle()
+    var cooldownBannerDismissed by remember { mutableStateOf(false) }
+
     // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 7 (N-2) — re-read on resume, same pattern
     // SettingsScreen's notification health row already uses (a channel/permission toggled in
     // system Settings and back doesn't otherwise trigger recomposition here).
@@ -180,6 +183,40 @@ fun HomeScreen(
                                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                         )
                     })
+                }
+            }
+            if (cooldownActive && !cooldownBannerDismissed) {
+                item(key = "cooldown_banner") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clip(MaterialTheme.shapes.medium)
+                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Notification break active",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                "Reminders are paused. End the break in Settings.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                            )
+                        }
+                        androidx.compose.material3.IconButton(onClick = { cooldownBannerDismissed = true }) {
+                            androidx.compose.material3.Icon(
+                                imageVector = MI.Default.Close,
+                                contentDescription = "Dismiss",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
                 }
             }
             item {

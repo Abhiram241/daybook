@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons as MI
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
@@ -41,6 +42,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -946,6 +950,81 @@ fun NotificationSettingsScreen(
                     onConfirm = { t -> viewModel.setQuietEnd(t); showQhEnd = false },
                     force24h = clock24h
                 )
+            }
+        }
+
+        // ---- Notification break (cooldown) -----------------------------------------------
+        Spacer(Modifier.height(Spacing.listGap))
+        SectionHeader("Notification break")
+        FormGroup(title = null) {
+            val cooldownActive by viewModel.isCooldownActive.collectAsStateWithLifecycle()
+            val cooldownUntilEpoch by viewModel.cooldownUntilEpoch.collectAsStateWithLifecycle()
+            val savedDays by viewModel.cooldownDays.collectAsStateWithLifecycle()
+            // Local slider state — does not write to DB until the button is tapped.
+            var sliderDays by remember(savedDays) { mutableStateOf(savedDays.toFloat()) }
+            val days = sliderDays.toInt()
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Pause all reminders for a set number of days. " +
+                           "Nothing is dropped — your schedule resumes automatically.",
+                    style = DaybookText.Caption,
+                    color = DaybookColors.TextMuted
+                )
+
+                Spacer(Modifier.height(4.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("1 day", style = DaybookText.Caption,
+                        color = DaybookColors.TextMuted)
+                    Text(
+                        "$days ${if (days == 1) "day" else "days"}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text("30 days", style = DaybookText.Caption,
+                        color = DaybookColors.TextMuted)
+                }
+
+                Slider(
+                    value = sliderDays,
+                    onValueChange = { sliderDays = it },
+                    valueRange = 1f..30f,
+                    steps = 28, // 28 steps = 30 positions (1 through 30)
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (cooldownActive) {
+                    val remaining = cooldownUntilEpoch - System.currentTimeMillis()
+                    val daysLeft = ((remaining / 86_400_000L) + 1L).coerceAtLeast(1L)
+                    Text(
+                        text = "Break active — $daysLeft ${if (daysLeft == 1L) "day" else "days"} remaining.",
+                        style = DaybookText.Caption,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = { viewModel.clearCooldown() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("End break early")
+                    }
+                } else {
+                    Button(
+                        onClick = { viewModel.startCooldown(days) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Start $days-day break")
+                    }
+                }
             }
         }
 

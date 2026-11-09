@@ -148,6 +148,13 @@ class AlarmReceiver : BroadcastReceiver() {
             return
         }
 
+        // Cooldown guard — do not fire or re-arm during a notification break.
+        val cooldownUntil = db.appSettingsDao().getSettings()?.cooldownUntilEpoch ?: 0L
+        if (cooldownUntil > System.currentTimeMillis()) {
+            Log.i(TAG, "fireHabit: cooldown active until $cooldownUntil — skipping")
+            return
+        }
+
         // Journal-as-habit round: a JOURNAL habit gets its own notification shape (fixed body,
         // Skip+Snooze only, no Complete action) — mirrors how FoodMed-JOURNAL branches in
         // showFoodMedNotification, just routed at the call site since a habit-side JOURNAL
@@ -205,6 +212,13 @@ class AlarmReceiver : BroadcastReceiver() {
         val task = db.foodMedTaskDao().getTaskById(occ.taskId)
         if (task == null) {
             Log.w(TAG, "fireFoodMed: orphaned occurrence $occurrenceId (task ${occ.taskId} gone)")
+            return
+        }
+
+        // Cooldown guard — do not fire or re-arm during a notification break.
+        val cooldownUntil = db.appSettingsDao().getSettings()?.cooldownUntilEpoch ?: 0L
+        if (cooldownUntil > System.currentTimeMillis()) {
+            Log.i(TAG, "fireFoodMed: cooldown active until $cooldownUntil — skipping")
             return
         }
 

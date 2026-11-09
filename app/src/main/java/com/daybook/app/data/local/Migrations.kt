@@ -1022,6 +1022,17 @@ val MIGRATION_37_38 = object : Migration(37, 38) {
 }
 
 /**
+ * DB v38 → v39: cooldown / notification break.
+ * Two additive app_settings columns — device-local, not synced, not in BackupModel/ContentHash.
+ */
+val MIGRATION_38_39 = object : Migration(38, 39) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE app_settings ADD COLUMN cooldown_days INTEGER NOT NULL DEFAULT 7")
+        db.execSQL("ALTER TABLE app_settings ADD COLUMN cooldown_until_epoch INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+/**
  * DI-2 fix (AUDIT_2026-09-16.md) — the single source of truth for "every migration this app has
  * ever shipped, in order", shared by [com.daybook.app.di.DatabaseModule.provideDatabase] and the
  * instrumented `MigrationTest.fullOpenAtLatestVersion()`. Before this fix the two lists were
@@ -1037,5 +1048,6 @@ val ALL_MIGRATIONS: Array<Migration> = arrayOf(
     MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
     MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
     MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33,
-    MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38
+    MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38,
+    MIGRATION_38_39
 )

@@ -258,6 +258,12 @@ class OccurrenceScheduler @Inject constructor(
      * re-mints) the rows for slots still in the schedule.
      */
     private suspend fun armNextTaskInternal(taskId: String, allowCatchup: Boolean = true) {
+        // Cooldown guard — do not arm while a notification break is active.
+        val cooldownUntil = db.appSettingsDao().getSettings()?.cooldownUntilEpoch ?: 0L
+        if (cooldownUntil > System.currentTimeMillis()) {
+            Log.i(TAG, "armNextTask($taskId): cooldown active until $cooldownUntil — skipping arm")
+            return
+        }
         val now = System.currentTimeMillis()
         val floor = if (allowCatchup) now - CATCHUP_WINDOW_MS else now
         val next = db.foodMedOccurrenceDao().getNextPendingForTask(taskId, floor)
@@ -404,6 +410,12 @@ class OccurrenceScheduler @Inject constructor(
         val owner = db.habitDao().getHabitById(habitId)
         if (owner != null && !armsOwnAlarm(owner.type)) {
             Log.i(TAG, "armNextHabit($habitId): type=${owner.type} does not arm its own alarm — skipping")
+            return
+        }
+        // Cooldown guard — do not arm while a notification break is active.
+        val cooldownUntil = db.appSettingsDao().getSettings()?.cooldownUntilEpoch ?: 0L
+        if (cooldownUntil > System.currentTimeMillis()) {
+            Log.i(TAG, "armNextHabit($habitId): cooldown active until $cooldownUntil — skipping arm")
             return
         }
         val now = System.currentTimeMillis()
