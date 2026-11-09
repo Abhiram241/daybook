@@ -1,8 +1,8 @@
 Lcom/daybook/app/**;
 HSPLcom/daybook/app/DaybookApplication;->**(**)**
-HSPLcom/daybook/app/MainActivity;->**(**)**
-HSPLcom/daybook/app/ui/home/**->**(**)**
-HSPLcom/daybook/app/ui/theme/**->**(**)**
-HSPLcom/daybook/app/ui/components/**->**(**)**
-HSPLcom/daybook/app/di/**->**(**)**
-HSPLcom/daybook/app/data/local/**->**(**)**
+HSPLcom/daybook/app/ui/MainActivity;->**(**)**
+HSPLcom/daybook/app/ui/home/**;->**(**)**
+HSPLcom/daybook/app/ui/theme/**;->**(**)**
+HSPLcom/daybook/app/ui/components/**;->**(**)**
+HSPLcom/daybook/app/di/**;->**(**)**
+HSPLcom/daybook/app/data/local/**;->**(**)**

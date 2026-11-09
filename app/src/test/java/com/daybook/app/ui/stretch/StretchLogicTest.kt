@@ -23,13 +23,12 @@ class StretchLogicTest {
         assertEquals(45, StretchLogic.parseDuration(" 45 "))
         assertEquals(90, StretchLogic.parseDuration("1:30"))
         assertEquals(5, StretchLogic.parseDuration("0:05"))
-        assertEquals(65, StretchLogic.parseDuration("1:5"))
         assertEquals(3600, StretchLogic.parseDuration("60:00"))
         assertEquals(1, StretchLogic.parseDuration("1"))
     }
 
     @Test fun parseDurationRejectsInvalid() {
-        listOf("", "  ", "abc", "0", "0:00", "-5", "1:60", "1:2:3", ":30", "1:", "3601", "99999", "100000", "61:00", "4.5", "1:300")
+        listOf("", "  ", "abc", "0", "0:00", "-5", "1:60", "1:2:3", ":30", "1:", "3601", "99999", "100000", "61:00", "4.5", "1:300", "1:5", "0:5")
             .forEach { assertNull("'$it'", StretchLogic.parseDuration(it)) }
     }
 

@@ -16,7 +16,10 @@ class StretchEngine(
     private val clock: () -> Long,
     private val scope: CoroutineScope,
     private val ports: StretchPorts,
+    /** Called synchronously, in order, on every state change (lets the session mirror without lag). */
+    private val onState: (StretchState) -> Unit = {},
 ) {
+    private val processLock = Any()
     private val _state = MutableStateFlow<StretchState>(StretchState.Idle)
     val state: StateFlow<StretchState> = _state
 
@@ -49,9 +52,20 @@ class StretchEngine(
     /** Release everything immediately (service onDestroy / task removal). Idempotent. */
     fun shutdown() = cleanup()
 
-    private fun process(event: StretchEvent) {
+    /**
+     * Process a Stop synchronously (waits for an in-flight event on another thread), so the final
+     * Persist is never dropped by a following [shutdown]. No-op unless a routine is Active.
+     */
+    fun stopNow() {
+        synchronized(processLock) {
+            if (!synchronized(lock) { closed } && _state.value is StretchState.Active) process(StretchEvent.Stop)
+        }
+    }
+
+    private fun process(event: StretchEvent) = synchronized(processLock) {
         val t = StretchMachine.reduce(_state.value, event, clock())
         _state.value = t.state
+        runCatching { onState(t.state) }
         t.effects.forEach { run(it, t.state) }
         rearm(t.state)
     }
@@ -84,6 +98,16 @@ class StretchEngine(
                     }
                 }
                 Effect.ReleaseFocusNow -> { focusJob?.cancel(); releaseFocus() }
+                Effect.HoldFocus -> {
+                    focusJob?.cancel()
+                    if (focusHeld) {
+                        focusJob = scope.launch {
+                            delay(StretchMachine.FOCUS_HOLD_PAUSED_MS)
+                            releaseFocus()
+                        }
+                    }
+                }
+                is Effect.ExtendWakeLock -> if (wakeHeld) ports.wakeLock.acquire(effect.timeoutMs)
                 is Effect.AcquireWakeLock -> if (!wakeHeld) { wakeHeld = true; ports.wakeLock.acquire(effect.timeoutMs) }
                 Effect.ReleaseWakeLock -> releaseWake()
                 Effect.NotifyState -> ports.notifier.onState(state)

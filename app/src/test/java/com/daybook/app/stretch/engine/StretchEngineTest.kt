@@ -97,6 +97,32 @@ class StretchEngineTest {
         assertEquals(1, f.stopped)
     }
 
+    @Test fun stopNowPersistsPartialBeforeShutdown() = runTest {
+        val f = Fakes(this)
+        val e = engine(f)
+        e.send(StretchEvent.Start(plan(60)))
+        adv(20_000)
+        e.stopNow()
+        e.shutdown()
+        assertEquals(1, f.recorded.size)
+        assertEquals(RunStatus.PARTIAL, f.recorded[0].status)
+        assertTrue(e.state.value is StretchState.Finished)
+    }
+
+    @Test fun focusHeldWhilePausedForTransientLossThenReleasedAfterIdle() = runTest {
+        val f = Fakes(this)
+        val e = engine(f)
+        e.send(StretchEvent.Start(plan(60)))
+        adv(4_000)
+        e.send(StretchEvent.Pause(PauseReason.AUDIO_TRANSIENT))
+        adv(StretchMachine.FOCUS_HOLD_PAUSED_MS - 1_000)
+        assertEquals(1, f.focusAbandons.size) // only the earlier post-speech abandon
+        e.send(StretchEvent.AudioFocusGained)
+        assertTrue(e.state.value is StretchState.Active && (e.state.value as StretchState.Active).phase is Phase.Timer)
+        adv(2_000)
+        assertEquals(2, f.focusAbandons.size)
+    }
+
     @Test fun wakeLockAcquiredOnceAndReleasedOnEnd() = runTest {
         val f = Fakes(this)
         val e = engine(f)

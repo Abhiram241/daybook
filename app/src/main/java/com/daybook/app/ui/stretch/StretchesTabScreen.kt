@@ -85,6 +85,14 @@ fun StretchesTabScreen(
         if (messageToken > 0) message?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
     }
 
+    val startFailure by viewModel.runSession.startFailure.collectAsStateWithLifecycle()
+    LaunchedEffect(startFailure) {
+        startFailure?.let {
+            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+            viewModel.runSession.clearStartFailure()
+        }
+    }
+
     val active = runState as? StretchState.Active
     fun start(routine: StretchRoutine) {
         if (active != null) { viewModel.toast("A stretch routine is already running"); return }

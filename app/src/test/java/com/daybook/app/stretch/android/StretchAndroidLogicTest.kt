@@ -121,4 +121,24 @@ class StretchAndroidLogicTest {
         sink.record(r); sink.record(r)
         assertEquals(1, sink.recorded.size)
     }
+
+    // --- pending plan handoff (double-tap start) ---
+    @Test fun pendingSlot_secondOfferRefusedUntilTaken() {
+        var t = 0L
+        val slot = PendingPlanSlot { t }
+        assertTrue(slot.offer(plan))
+        assertTrue(!slot.offer(plan.copy(runId = "other")))
+        assertEquals("run1", slot.take()!!.runId)
+        assertNull(slot.take())
+        assertTrue(slot.offer(plan))
+    }
+
+    @Test fun pendingSlot_staleEntryExpires() {
+        var t = 0L
+        val slot = PendingPlanSlot { t }
+        assertTrue(slot.offer(plan))
+        t = PendingPlanSlot.TTL_MS
+        assertTrue(slot.offer(plan.copy(runId = "fresh")))
+        assertEquals("fresh", slot.take()!!.runId)
+    }
 }
