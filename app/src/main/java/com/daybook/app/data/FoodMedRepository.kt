@@ -1,5 +1,6 @@
 package com.daybook.app.data
 
+import androidx.room.withTransaction
 import com.daybook.app.data.local.AppDatabase
 import com.daybook.app.data.model.FoodMedTask
 import kotlinx.coroutines.flow.first
@@ -34,6 +35,17 @@ class FoodMedRepository @Inject constructor(
 
     suspend fun delete(task: FoodMedTask) {
         database.foodMedTaskDao().delete(task)
+    }
+
+    /**
+     * ROOM-01 (option A): delete the task and its AI-exclusion rows in ONE transaction. Past
+     * occurrences/events are deliberately KEPT (history). Cancel alarms BEFORE calling this.
+     */
+    suspend fun deleteTaskCascade(task: FoodMedTask) {
+        database.withTransaction {
+            database.foodMedTaskDao().delete(task)
+            database.aiExclusionDao().deleteForItem(task.id)
+        }
     }
 
     fun observeActiveTasks() = database.foodMedTaskDao().getActiveTasks()

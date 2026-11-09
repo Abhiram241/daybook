@@ -197,8 +197,7 @@ class FoodMedViewModel @Inject constructor(
             val item = foodMedRepository.getTaskById(itemId)
             item?.let { i ->
                 occurrenceScheduler.cancelTask(i.id)
-                foodMedRepository.delete(i)
-                foodMedRepository.database.aiExclusionDao().deleteForItem(i.id)
+                foodMedRepository.deleteTaskCascade(i)
             }
         }
     }

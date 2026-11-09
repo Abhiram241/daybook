@@ -77,9 +77,6 @@ interface RoutineDao {
     @Query("DELETE FROM workout_routines WHERE id = :routineId")
     suspend fun deleteRoutine(routineId: String)
 
-    @Query("UPDATE workout_routines SET is_archived = :archived WHERE id = :routineId")
-    suspend fun archiveRoutine(routineId: String, archived: Boolean)
-
     /** Full wipe — the backup restore path only. */
     @Query("DELETE FROM workout_routines")
     suspend fun deleteAllRoutines()

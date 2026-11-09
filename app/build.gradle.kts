@@ -148,6 +148,10 @@ android {
     }
 
     // Ship the exported schema JSONs as androidTest assets so MigrationTestHelper can load them.
+    testOptions {
+        unitTests { isReturnDefaultValues = true }
+    }
+
     sourceSets {
         getByName("androidTest") {
             assets.srcDir("$projectDir/schemas")
@@ -169,11 +173,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            // Never fall back to the debug key: a release without keystore.properties is
+            // left unsigned and the taskGraph guard at the bottom of this file fails the build.
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else null
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -342,6 +344,7 @@ dependencies {
     // Testing — JUnit 4 only. junit-jupiter (JUnit 5) was declared but ran nothing: no Jupiter
     // platform runner is configured and AGP's unit-test task is JUnit 4 (REV-43).
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
     // androidTest = MigrationTest + NavIconInflateTest only — both plain instrumented JUnit4, no
     // Compose UI test, no Espresso, so the compose-bom platform / ui-test-* / espresso deps that
     // used to sit here were dead weight (v0.5.2 §6.1).
@@ -349,4 +352,12 @@ dependencies {
     androidTestImplementation("androidx.room:room-testing:2.6.1")
     // ui-tooling powers the Android Studio @Preview panel; debug-only, zero release cost — kept.
     debugImplementation("androidx.compose.ui:ui-tooling")
+}
+
+// Refuse a debug-signed (or unsigned) release: fail fast when a release artifact is requested
+// without keystore.properties. Unit-test, lint and debug tasks are unaffected.
+gradle.taskGraph.whenReady {
+    if (!hasReleaseSigning && allTasks.any { it.name in setOf("assembleRelease", "bundleRelease", "packageRelease") }) {
+        throw GradleException("keystore.properties missing: refusing debug-signed release")
+    }
 }

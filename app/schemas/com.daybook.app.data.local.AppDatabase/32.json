@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 32,
-    "identityHash": "168da5081366420f61e55b9ce3c982b0",
+    "identityHash": "998d8e2768fc1d27de15e4c5a15f12dc",
     "entities": [
       {
         "tableName": "habits",
@@ -1603,7 +1603,7 @@
       },
       {
         "tableName": "health_days",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`local_date` TEXT NOT NULL, `steps` INTEGER, `distance_meters` REAL, `active_calories` REAL, `total_calories` REAL, `resting_heart_rate` INTEGER, `avg_heart_rate` INTEGER, `min_heart_rate` INTEGER, `max_heart_rate` INTEGER, `sleep_minutes` INTEGER, `sleep_deep_minutes` INTEGER, `sleep_light_minutes` INTEGER, `sleep_rem_minutes` INTEGER, `sleep_awake_minutes` INTEGER, `sleep_start_millis` INTEGER, `sleep_end_millis` INTEGER, `spo2_percent` REAL, `spo2_min_percent` REAL, `spo2_max_percent` REAL, `weight_kg` REAL, `hydration_ml` REAL, `nutrition_calories` REAL, `nutrition_protein_grams` REAL, `nutrition_carbs_grams` REAL, `nutrition_fat_grams` REAL, `nutrition_source_app` TEXT, `activity_source_apps` TEXT, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`local_date`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`local_date` TEXT NOT NULL, `steps` INTEGER, `distance_meters` REAL, `active_calories` REAL, `total_calories` REAL, `resting_heart_rate` INTEGER, `avg_heart_rate` INTEGER, `min_heart_rate` INTEGER, `max_heart_rate` INTEGER, `sleep_minutes` INTEGER, `sleep_deep_minutes` INTEGER, `sleep_light_minutes` INTEGER, `sleep_rem_minutes` INTEGER, `sleep_awake_minutes` INTEGER, `sleep_start_millis` INTEGER, `sleep_end_millis` INTEGER, `spo2_percent` REAL, `spo2_min_percent` REAL, `spo2_max_percent` REAL, `weight_kg` REAL, `hydration_ml` REAL, `nutrition_calories` REAL, `nutrition_protein_grams` REAL, `nutrition_carbs_grams` REAL, `nutrition_fat_grams` REAL, `nutrition_source_app` TEXT, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`local_date`))",
         "fields": [
           {
             "fieldPath": "localDate",
@@ -1758,12 +1758,6 @@
           {
             "fieldPath": "nutritionSourceApp",
             "columnName": "nutrition_source_app",
-            "affinity": "TEXT",
-            "notNull": false
-          },
-          {
-            "fieldPath": "activitySourceApps",
-            "columnName": "activity_source_apps",
             "affinity": "TEXT",
             "notNull": false
           },
@@ -2122,7 +2116,7 @@
     "views": [],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '168da5081366420f61e55b9ce3c982b0')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '998d8e2768fc1d27de15e4c5a15f12dc')"
     ]
   }
 }

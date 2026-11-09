@@ -15,9 +15,6 @@ import kotlinx.coroutines.flow.Flow
  */
 @Dao
 interface ExerciseDao {
-    @Query("SELECT * FROM exercises WHERE is_archived = 0 ORDER BY name ASC")
-    fun observeCustom(): Flow<List<Exercise>>
-
     @Query("SELECT * FROM exercises")
     fun observeAll(): Flow<List<Exercise>>
 

@@ -1908,6 +1908,58 @@ class MigrationTest {
         helper.runMigrationsAndValidate(TEST_DB, 38, true, *ALL_MIGRATIONS.drop(1).toTypedArray())
     }
 
+    // -------------------------------------------------- v32 -> v33 (activity source apps + rest sound)
+    // 32.json was repaired in the audit round (it wrongly contained activity_source_apps);
+    // this test proves the repaired file matches what MIGRATION_32_33 produces.
+
+    @Test
+    @Throws(IOException::class)
+    fun migrate32To33_addsActivitySourceAppsAndRestSound() {
+        helper.createDatabase(TEST_DB, 32).close()
+        val db = helper.runMigrationsAndValidate(TEST_DB, 33, true, MIGRATION_32_33)
+        db.query("SELECT * FROM health_days").use { c ->
+            assertTrue("missing activity_source_apps", c.columnNames.contains("activity_source_apps"))
+        }
+        db.query("SELECT * FROM app_settings").use { c ->
+            assertTrue("missing rest_timer_sound_uri", c.columnNames.contains("rest_timer_sound_uri"))
+        }
+    }
+
+    // -------------------------------------------------- v38 -> v39 (cooldown / notification break)
+
+    @Test
+    @Throws(IOException::class)
+    fun migrate38To39_addsCooldownColumnsWithDefaults() {
+        helper.createDatabase(TEST_DB, 38).close()
+        val db = helper.runMigrationsAndValidate(TEST_DB, 39, true, MIGRATION_38_39)
+        db.query("SELECT cooldown_days, cooldown_until_epoch FROM app_settings WHERE id = 1").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(7, c.getInt(0))
+            assertEquals(0L, c.getLong(1))
+        }
+    }
+
+    @Test
+    @Throws(IOException::class)
+    fun migrate38To39_preservesExistingRows() {
+        helper.createDatabase(TEST_DB, 38).apply {
+            execSQL("UPDATE app_settings SET user_name = 'Alex' WHERE id = 1")
+            close()
+        }
+        val db = helper.runMigrationsAndValidate(TEST_DB, 39, true, MIGRATION_38_39)
+        db.query("SELECT user_name FROM app_settings WHERE id = 1").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("Alex", c.getString(0))
+        }
+    }
+
+    @Test
+    @Throws(IOException::class)
+    fun migrateAll_3To39() {
+        helper.createDatabase(TEST_DB, 3).close()
+        helper.runMigrationsAndValidate(TEST_DB, 39, true, *ALL_MIGRATIONS.drop(1).toTypedArray())
+    }
+
     @Test
     @Throws(IOException::class)
     fun migrateAll_3To8() {

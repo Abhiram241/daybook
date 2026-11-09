@@ -1,5 +1,6 @@
 package com.daybook.app.data
 
+import androidx.room.withTransaction
 import com.daybook.app.data.local.AppDatabase
 import com.daybook.app.data.model.Habit
 import kotlinx.coroutines.flow.first
@@ -36,6 +37,18 @@ class HabitRepository @Inject constructor(
         database.habitDao().delete(habit)
     }
 
+    /**
+     * ROOM-01 (option A): delete the habit and its AI-exclusion rows in ONE transaction so a crash
+     * between the two can no longer leave an orphan. Past occurrences/events are deliberately KEPT
+     * (history). Call `occurrenceScheduler.cancelHabit` BEFORE this (alarm I/O stays outside).
+     */
+    suspend fun deleteHabitCascade(habit: Habit) {
+        database.withTransaction {
+            database.habitDao().delete(habit)
+            database.aiExclusionDao().deleteForItem(habit.id)
+        }
+    }
+
     fun observeActiveHabits() = database.habitDao().getActiveHabits()
 
     fun observeAllHabits() = database.habitDao().observeAllHabits()
@@ -44,7 +57,6 @@ class HabitRepository @Inject constructor(
     suspend fun unarchiveHabit(id: String) = database.habitDao().unarchiveHabit(id)
 
     /** Customization round (rec 8): per-habit custom notification text / "why" note. */
-    suspend fun setPromptMessage(id: String, v: String?) = database.habitDao().updatePromptMessage(id, v)
     suspend fun setMotivation(id: String, v: String?) = database.habitDao().updateMotivation(id, v)
 
     /** v0.5.5: start the running day-count for an "Ongoing" (STREAK) habit. */

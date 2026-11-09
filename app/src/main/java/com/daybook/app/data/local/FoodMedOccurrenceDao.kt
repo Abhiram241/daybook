@@ -23,9 +23,6 @@ interface FoodMedOccurrenceDao {
     @Query("SELECT task_id AS taskId, MIN(scheduled_for) AS nextMillis FROM food_med_occurrences WHERE status = 'PENDING' AND scheduled_for >= :now GROUP BY task_id")
     fun observeNextPendingMillis(now: Long): Flow<List<TaskNextMillis>>
 
-    @Query("SELECT * FROM food_med_occurrences WHERE task_id = :taskId AND scheduled_for >= :startTime AND scheduled_for < :endTime ORDER BY scheduled_for")
-    fun getOccurrencesForTaskInTimeRange(taskId: String, startTime: Long, endTime: Long): Flow<List<FoodMedOccurrence>>
-
     @Query("SELECT * FROM food_med_occurrences WHERE scheduled_for >= :startTime AND scheduled_for < :endTime ORDER BY scheduled_for")
     fun getAllOccurrencesInTimeRange(startTime: Long, endTime: Long): kotlinx.coroutines.flow.Flow<List<FoodMedOccurrence>>
 
