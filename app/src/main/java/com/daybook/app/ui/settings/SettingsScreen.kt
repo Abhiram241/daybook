@@ -1012,7 +1012,8 @@ fun NotificationSettingsScreen(
                 Text(
                     text = "Pause all reminders for a set number of days, including hydration, the " +
                            "batch check-in and the rest timer alert. Reminders during the break " +
-                           "are recorded as skipped, and your schedule resumes automatically.",
+                           "are recorded as skipped, and your schedule resumes automatically. The break " +
+                           "follows the device clock, so moving the clock forward ends it early.",
                     style = DaybookText.Caption,
                     color = DaybookColors.TextMuted
                 )

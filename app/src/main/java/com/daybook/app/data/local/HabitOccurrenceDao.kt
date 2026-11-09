@@ -17,6 +17,12 @@ data class HabitNextMillis(val habitId: String, val nextMillis: Long)
 
 /** Audit finding #16 — id + notification_id for one pending occurrence, enough to cancel its
  *  alarm ([com.daybook.app.util.notification.NotificationUtils.cancelReminderAlarm] takes both). */
+/** A row's instant plus the local calendar date stored on it; lets a sweep dedupe across a timezone change. */
+data class ExistingSlot(
+    @ColumnInfo(name = "scheduled_for") val scheduledFor: Long,
+    @ColumnInfo(name = "local_date") val localDate: String?
+)
+
 data class PendingAlarmRef(val id: String, @ColumnInfo(name = "notification_id") val notificationId: Int)
 
 /**
@@ -121,6 +127,10 @@ interface HabitOccurrenceDao {
      *  single sweep (app resume, boot, daily worker, …) for every already-scheduled slot. */
     @Query("SELECT id FROM habit_occurrences WHERE habit_id = :habitId")
     suspend fun existingIdsForHabit(habitId: String): List<String>
+
+    /** Rows (any status) with `scheduled_for` in `[from, to)`: the bounded read the break sweep uses. */
+    @Query("SELECT scheduled_for, local_date FROM habit_occurrences WHERE habit_id = :habitId AND scheduled_for >= :from AND scheduled_for < :to")
+    suspend fun existingSlotsInRange(habitId: String, from: Long, to: Long): List<ExistingSlot>
 
     @Query("DELETE FROM habit_occurrences WHERE habit_id = :habitId AND status = 'PENDING' AND scheduled_for >= :from")
     suspend fun deleteFuturePendingForHabit(habitId: String, from: Long)

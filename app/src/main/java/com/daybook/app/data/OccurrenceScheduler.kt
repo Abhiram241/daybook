@@ -268,7 +268,22 @@ class OccurrenceScheduler @Inject constructor(
             Log.i(TAG, "armNextTask($taskId): break until $active — arming first slot after it")
         }
         val floor = maxOf(if (allowCatchup) now - CATCHUP_WINDOW_MS else now, globalEnd, itemEnd)
-        val next = db.foodMedOccurrenceDao().getNextPendingForTask(taskId, floor)
+        var next = db.foodMedOccurrenceDao().getNextPendingForTask(taskId, floor)
+        if (next == null && active > 0L) {
+            // The 7-day window can end before the break does: mint the first slot at/after its end.
+            val task = db.foodMedTaskDao().getTaskById(taskId)?.takeIf { !it.isArchived }
+            val at = task?.let { firstSlotAtOrAfter(it.timesJson, it.activeDaysJson, floor, ZoneId.systemDefault()) }
+            if (at != null) {
+                db.foodMedOccurrenceDao().insert(
+                    FoodMedOccurrence(
+                        id = occId(taskId, at), taskId = taskId, scheduledFor = at,
+                        status = Occurrence.Status.PENDING, notificationId = notificationIds.next(),
+                        localDate = DateTimeUtils.timestampToLocalDate(at).toString()
+                    )
+                )
+                next = db.foodMedOccurrenceDao().getNextPendingForTask(taskId, floor)
+            }
+        }
         if (next == null) {
             Log.w(TAG, "armNextTask($taskId, catchup=$allowCatchup): no pending occurrence in window — nothing armed")
             return
@@ -424,7 +439,21 @@ class OccurrenceScheduler @Inject constructor(
             Log.i(TAG, "armNextHabit($habitId): break until $active — arming first slot after it")
         }
         val floor = maxOf(if (allowCatchup) now - CATCHUP_WINDOW_MS else now, globalEnd, itemEnd)
-        val next = db.habitOccurrenceDao().getNextPendingForHabit(habitId, floor)
+        var next = db.habitOccurrenceDao().getNextPendingForHabit(habitId, floor)
+        if (next == null && active > 0L) {
+            // See armNextTaskInternal: the window may end before the break; mint the first slot after it.
+            val at = owner?.let { firstSlotAtOrAfter(it.timesJson, it.activeDaysJson, floor, ZoneId.systemDefault()) }
+            if (at != null) {
+                db.habitOccurrenceDao().insert(
+                    HabitOccurrence(
+                        id = occId(habitId, at), habitId = habitId, scheduledFor = at,
+                        status = Occurrence.Status.PENDING, notificationId = notificationIds.next(),
+                        localDate = DateTimeUtils.timestampToLocalDate(at).toString()
+                    )
+                )
+                next = db.habitOccurrenceDao().getNextPendingForHabit(habitId, floor)
+            }
+        }
         if (next == null) {
             Log.w(TAG, "armNextHabit($habitId, catchup=$allowCatchup): no pending occurrence in window — nothing armed")
             return
@@ -545,14 +574,18 @@ class OccurrenceScheduler @Inject constructor(
     /** Starts (or restarts) the global break for [days] (clamped 1..30), then re-arms everything. */
     suspend fun startBreak(days: Int) {
         val d = clampBreakDays(days)
-        // Bank what an already-running break has swept so far before its window is replaced.
-        reconcileBreaks()
-        val now = System.currentTimeMillis()
-        val dao = db.appSettingsDao()
-        dao.insertIfAbsent(AppSettings())
-        val current = dao.getSettings()
-        val keepStart = current != null && current.cooldownUntilEpoch > now && current.cooldownStartedEpoch > 0L
-        dao.startCooldown(d, if (keepStart) current!!.cooldownStartedEpoch else now, now + d * DAY_MS)
+        // Bank + replace under one lock hold, so a concurrent reconcile that read the old (expired)
+        // window cannot clear the new one afterwards.
+        syncMutex.withLock {
+            reconcileBreaksInternal(force = true)
+            val now = System.currentTimeMillis()
+            val dao = db.appSettingsDao()
+            dao.insertIfAbsent(AppSettings())
+            val current = dao.getSettings()
+            val keepStart = current != null && current.cooldownUntilEpoch > now && current.cooldownStartedEpoch > 0L
+            dao.startCooldown(d, if (keepStart) current!!.cooldownStartedEpoch else now, now + d * DAY_MS)
+            lastBreakSweepAt = 0L
+        }
         syncAll()
         scheduleBreakExpiry()
     }
@@ -567,13 +600,16 @@ class OccurrenceScheduler @Inject constructor(
     /** Snoozes one habit/task for [days] (clamped 1..30). Hydration is a task. */
     suspend fun startItemSnooze(itemId: String, itemType: String, days: Int) {
         val d = clampBreakDays(days)
-        reconcileBreaks()
-        val now = System.currentTimeMillis()
-        val existing = db.itemSnoozeDao().get(itemId)
-        val keepStart = existing != null && existing.untilEpoch > now && existing.startedEpoch > 0L
-        db.itemSnoozeDao().upsert(
-            ItemSnooze(itemId, itemType, if (keepStart) existing!!.startedEpoch else now, now + d * DAY_MS)
-        )
+        syncMutex.withLock {
+            reconcileBreaksInternal(force = true)
+            val now = System.currentTimeMillis()
+            val existing = db.itemSnoozeDao().get(itemId)
+            val keepStart = existing != null && existing.untilEpoch > now && existing.startedEpoch > 0L
+            db.itemSnoozeDao().upsert(
+                ItemSnooze(itemId, itemType, if (keepStart) existing!!.startedEpoch else now, now + d * DAY_MS)
+            )
+            lastBreakSweepAt = 0L
+        }
         resyncItem(itemId, itemType)
         scheduleBreakExpiry()
     }
@@ -591,11 +627,12 @@ class OccurrenceScheduler @Inject constructor(
     }
 
     /** Points [BreakExpiryWorker] at the earliest remaining end, or cancels it when none is left. */
-    suspend fun scheduleBreakExpiry() {
+    suspend fun scheduleBreakExpiry(fromWorkerNamed: String? = null) {
         val global = db.appSettingsDao().getSettings()?.cooldownUntilEpoch ?: 0L
         val next = earliestBreakEnd(global, db.itemSnoozeDao().getAll().map { it.untilEpoch })
         runCatching {
-            if (next == 0L) BreakExpiryWorker.cancel(context) else BreakExpiryWorker.enqueueNext(context, next)
+            if (next == 0L) BreakExpiryWorker.cancel(context)
+            else BreakExpiryWorker.enqueueNext(context, next, runningName = fromWorkerNamed)
         }.onFailure { Log.w(TAG, "scheduleBreakExpiry failed", it) }
     }
 
@@ -611,12 +648,24 @@ class OccurrenceScheduler @Inject constructor(
         val taskRefs = ArrayList<PendingAlarmRef>()
     }
 
-    private suspend fun reconcileBreaksInternal(endGlobalNow: Boolean = false, endItemNow: String? = null) {
+    /** Process-local time of the last full sweep; throttles sweeps while a break is merely running. */
+    @Volatile private var lastBreakSweepAt = 0L
+
+    private suspend fun reconcileBreaksInternal(
+        endGlobalNow: Boolean = false,
+        endItemNow: String? = null,
+        force: Boolean = false
+    ) {
         val now = System.currentTimeMillis()
         val settings = db.appSettingsDao().getSettings()
         val snoozes = db.itemSnoozeDao().getAll()
         val globalUntil = settings?.cooldownUntilEpoch ?: 0L
         if (globalUntil <= 0L && snoozes.isEmpty()) return
+        // Cheap early exit: while a break is still running (nothing ended, nothing forced) the sweep
+        // only needs to catch up every few minutes, not on every app resume.
+        if (canSkipBreakSweep(globalUntil, snoozes.map { it.untilEpoch }, now, lastBreakSweepAt,
+                force || endGlobalNow || endItemNow != null)) return
+        lastBreakSweepAt = now
         val checkin = settings?.habitCheckinTime ?: DEFAULT_CHECKIN
         val hydrationId = settings?.hydrationTaskId
         val result = SweepResult()
@@ -669,8 +718,8 @@ class OccurrenceScheduler @Inject constructor(
             DateTimeUtils.timestampToLocalDate(w.fromMs), DateTimeUtils.timestampToLocalDate(w.toMs - 1),
             ZoneId.systemDefault()
         )
-        val existing = dao.existingIdsForHabit(h.id).mapNotNull { it.substringAfterLast(':').toLongOrNull() }.toSet()
-        for (millis in slotsToMint(slots, w, existing)) {
+        val existing = dao.existingSlotsInRange(h.id, w.fromMs - DAY_MS, w.toMs + DAY_MS)
+        for (millis in slotsToMintZoneSafe(slots, w, existing, ZoneId.systemDefault())) {
             dao.insert(
                 HabitOccurrence(
                     id = occId(h.id, millis), habitId = h.id, scheduledFor = millis,
@@ -694,8 +743,8 @@ class OccurrenceScheduler @Inject constructor(
             DateTimeUtils.timestampToLocalDate(w.fromMs), DateTimeUtils.timestampToLocalDate(w.toMs - 1),
             ZoneId.systemDefault()
         )
-        val existing = dao.existingIdsForTask(t.id).mapNotNull { it.substringAfterLast(':').toLongOrNull() }.toSet()
-        for (millis in slotsToMint(slots, w, existing)) {
+        val existing = dao.existingSlotsInRange(t.id, w.fromMs - DAY_MS, w.toMs + DAY_MS)
+        for (millis in slotsToMintZoneSafe(slots, w, existing, ZoneId.systemDefault())) {
             dao.insert(
                 FoodMedOccurrence(
                     id = occId(t.id, millis), taskId = t.id, scheduledFor = millis,

@@ -69,11 +69,12 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 // syncAll() walks every active item; cap it so a stuck query can't hang the
                 // receiver indefinitely. Background broadcasts get a longer budget than the ~10s
                 // foreground one, so 20s leaves headroom for a cold Room + Hilt init.
+                // WorkManager normally survives a reboot; re-pointing the expiry worker also covers
+                // a wiped work database or a package replace. Cheap, so done first, outside the
+                // syncAll budget: a slow syncAll must not leave the worker un-pointed.
+                runCatching { withTimeout(5_000) { scheduler.scheduleBreakExpiry() } }
                 withTimeout(20_000) {
                     scheduler.syncAll()
-                    // WorkManager normally survives a reboot; re-pointing the expiry worker also
-                    // covers a wiped work database or a package replace.
-                    scheduler.scheduleBreakExpiry()
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "re-arm after $action failed", t)

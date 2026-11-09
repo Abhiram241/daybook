@@ -137,6 +137,10 @@ interface FoodMedOccurrenceDao {
     @Query("SELECT id FROM food_med_occurrences WHERE task_id = :taskId")
     suspend fun existingIdsForTask(taskId: String): List<String>
 
+    /** Rows (any status) with `scheduled_for` in `[from, to)`: the bounded read the break sweep uses. */
+    @Query("SELECT scheduled_for, local_date FROM food_med_occurrences WHERE task_id = :taskId AND scheduled_for >= :from AND scheduled_for < :to")
+    suspend fun existingSlotsInRange(taskId: String, from: Long, to: Long): List<ExistingSlot>
+
     @Query("DELETE FROM food_med_occurrences WHERE task_id = :taskId AND status = 'PENDING' AND scheduled_for >= :from")
     suspend fun deleteFuturePendingForTask(taskId: String, from: Long)
 

@@ -1,5 +1,6 @@
 package com.daybook.app.data
 
+import com.daybook.app.data.local.ExistingSlot
 import com.daybook.app.util.DateTimeUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -127,3 +128,74 @@ internal fun activeUntilFlow(stored: Flow<Long>, now: () -> Long): Flow<Long> =
         }
         emit(0L)
     }.distinctUntilChanged()
+
+/**
+ * First slot at or after [fromMs] (e.g. the end of a break), looking up to [searchDays] days ahead.
+ * The rolling occurrence window is only 7 days, so a break of 7+ days leaves no row at/after its
+ * end; [OccurrenceScheduler] mints this one so the first post-break reminder is armed exactly.
+ * Null when the schedule has no slot in range.
+ */
+internal fun firstSlotAtOrAfter(
+    timesJson: String,
+    activeDaysJson: String,
+    fromMs: Long,
+    zone: ZoneId,
+    searchDays: Long = 14L
+): Long? {
+    val from = java.time.Instant.ofEpochMilli(fromMs).atZone(zone).toLocalDate()
+    return slotsBetween(timesJson, activeDaysJson, from, from.plusDays(searchDays), zone)
+        .filter { it >= fromMs }.minOrNull()
+}
+
+/**
+ * Zone-independent variant of [slotsToMint]. A timezone change mid-break re-computes the same
+ * wall-clock slots as different instants, so an exact-millis check would mint a second SKIPPED row
+ * for a slot that already has one. Rows are matched by their stored local_date: for each date, the
+ * missing slots are reduced by the number of rows that date already has which match no slot exactly
+ * ("foreign" rows, i.e. the same slot recorded under the old zone).
+ */
+internal fun slotsToMintZoneSafe(
+    slots: List<Long>,
+    window: SkipWindow,
+    existing: List<ExistingSlot>,
+    zone: ZoneId
+): List<Long> {
+    val exact = existing.mapTo(HashSet()) { it.scheduledFor }
+    val slotSet = slots.toHashSet()
+    val missing = slots.filter { it >= window.fromMs && it < window.toMs && it !in exact }.sorted()
+    if (missing.isEmpty()) return emptyList()
+    val foreignPerDate = HashMap<String, Int>()
+    for (e in existing) {
+        if (e.scheduledFor in slotSet) continue
+        val d = e.localDate ?: continue
+        foreignPerDate[d] = (foreignPerDate[d] ?: 0) + 1
+    }
+    if (foreignPerDate.isEmpty()) return missing
+    val out = ArrayList<Long>()
+    val dropLeft = HashMap(foreignPerDate)
+    for (m in missing) {
+        val d = java.time.Instant.ofEpochMilli(m).atZone(zone).toLocalDate().toString()
+        val left = dropLeft[d] ?: 0
+        if (left > 0) dropLeft[d] = left - 1 else out += m
+    }
+    return out
+}
+
+/** Sweeps are throttled while a break is running; this is the minimum gap between two of them. */
+internal const val BREAK_SWEEP_THROTTLE_MS = 10L * 60 * 1000
+
+/**
+ * True when a break/snooze sweep can be skipped: nothing ended (every set end is still ahead of
+ * [now]), no forced end, and the last sweep was less than [BREAK_SWEEP_THROTTLE_MS] ago.
+ */
+internal fun canSkipBreakSweep(
+    globalUntil: Long,
+    itemUntils: List<Long>,
+    now: Long,
+    lastSweepAt: Long,
+    forced: Boolean
+): Boolean {
+    if (forced || lastSweepAt <= 0L || now < lastSweepAt) return false
+    val anyEnded = (itemUntils + globalUntil).any { it in 1..now }
+    return !anyEnded && now - lastSweepAt < BREAK_SWEEP_THROTTLE_MS
+}

@@ -97,7 +97,10 @@ class AlarmReceiver : BroadcastReceiver() {
             }
             // A break that has just ended may not be swept yet; record its Skipped slots first so
             // they are not listed as unresolved.
-            scheduler.reconcileBreaks()
+            // Bounded: this runs inside the 8s receiver budget, so a slow sweep must not eat the
+            // check-in post. A timed-out sweep rolls back; the next syncAll (the re-arm below
+            // chain, launch, worker) repeats it.
+            kotlinx.coroutines.withTimeoutOrNull(2_000) { scheduler.reconcileBreaks() }
             val unresolved = scheduler.unresolvedBatchOccurrencesFor(System.currentTimeMillis())
             if (unresolved.isEmpty()) {
                 Log.i(TAG, "fireBatch: nothing unresolved — posting nothing")   // SD-e
