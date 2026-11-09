@@ -19,10 +19,26 @@ import javax.inject.Singleton
  * already uses it for the exact-alarm flag).
  */
 @Singleton
-class SyncStateStore @Inject constructor(@ApplicationContext ctx: Context) {
+class SyncStateStore @Inject constructor(@ApplicationContext private val ctx: Context) {
 
     private val prefs: SharedPreferences =
         ctx.getSharedPreferences("daybook_prefs", Context.MODE_PRIVATE)
+
+    /**
+     * SEC-003 / F-013: a no-backup sentinel. Auto-backup / device transfer never carries
+     * `noBackupFilesDir`, so a missing marker means a fresh install or a restore: sync identity
+     * (deviceId, cursors, uid) must not be inherited. Regenerate and start clean.
+     */
+    init {
+        runCatching {
+            val marker = java.io.File(ctx.noBackupFilesDir, "sync_install.marker")
+            if (shouldRegenSyncIdentity(marker.exists())) {
+                prefs.edit().remove(KEY_DEVICE_ID).apply()
+                reset()
+                marker.createNewFile()
+            }
+        }
+    }
 
     /** Random UUID, generated once, stable for the install. */
     val deviceId: String

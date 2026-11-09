@@ -76,11 +76,15 @@ object SyncLogic {
         localEmpty: Boolean,
         remoteExists: Boolean,
         hashesEqual: Boolean,
-        promptShown: Boolean
+        promptShown: Boolean,
+        // F-004: local holds nothing but auto-seeded system tasks (e.g. Hydration) while the cloud
+        // has real data: pull, never adopt/attach over the seed.
+        localOnlySystemData: Boolean = false
     ): BootstrapAction = when {
         !remoteExists && localEmpty -> BootstrapAction.ATTACH_ONLY
         !remoteExists -> BootstrapAction.PUSH_LOCAL
         localEmpty -> BootstrapAction.PULL_REMOTE
+        localOnlySystemData && !hashesEqual -> BootstrapAction.PULL_REMOTE
         hashesEqual -> BootstrapAction.ATTACH_ONLY
         promptShown -> BootstrapAction.ATTACH_ONLY   // last-write-wins from here on
         else -> BootstrapAction.CONFLICT
@@ -207,4 +211,48 @@ internal fun chunkByBytes(
     }
     if (cur.isNotEmpty()) out += cur
     return out
+}
+
+/** SYNC-006 / F-004: whether a task counts as real user data for bootstrap's emptiness check. */
+internal fun taskCountsAsUserData(type: com.daybook.app.data.model.TaskType, ignoreSeededHydration: Boolean): Boolean =
+    !ignoreSeededHydration || type != com.daybook.app.data.model.TaskType.HYDRATION
+
+/** F-001: wipe on auth sign-out only for a genuine sign-out that is not part of an account delete. */
+internal fun shouldWipeLocalOnAuthSignOut(genuineSignOut: Boolean, deleteInProgress: Boolean): Boolean =
+    genuineSignOut && !deleteInProgress
+
+enum class SignOutDecision { PROCEED, REFUSE }
+
+/** SY-07: refuse to sign out when edits are still unpushed after a flush, unless forced. */
+internal fun signOutDecision(pendingPush: Boolean, flushOk: Boolean, force: Boolean): SignOutDecision =
+    if (force || !pendingPush || flushOk) SignOutDecision.PROCEED else SignOutDecision.REFUSE
+
+/** SY-06: resident months after a file import. A full replace trusts only what the file covered. */
+internal fun hydratedAfterImport(
+    existing: Set<String>, covered: Set<String>, recent: Set<String>, fullReplace: Boolean
+): Set<String> = if (fullReplace) covered + recent else existing + covered + recent
+
+/** SY-14: eviction allowed only when the fresh export still matches the known cloud hash. */
+internal fun canEvict(known: String?, current: String?, pendingPush: Boolean, dirtyMoved: Boolean): Boolean =
+    !pendingPush && !dirtyMoved && known != null && known == current
+
+/** FB-fas-1: definitions blob must leave room for the other parent fields under the 1 MiB cap. */
+internal const val DEFS_SOFT_LIMIT = 700_000
+internal fun definitionsFitsParent(gzSize: Int, otherFieldsEstimate: Int = 0): Boolean =
+    gzSize + otherFieldsEstimate <= DEFS_SOFT_LIMIT
+
+/** SY-09: a listener/push result is only applied when the account has not changed meanwhile. */
+internal fun shouldApplyForUid(listenerUid: String?, currentUid: String?): Boolean =
+    listenerUid != null && listenerUid == currentUid
+
+/** SEC-003: a restored/fresh install (no no-backup marker) must not inherit sync identity. */
+internal fun shouldRegenSyncIdentity(markerExists: Boolean): Boolean = !markerExists
+
+/** F-009: account-delete pause lifecycle holder. */
+internal class DeleteFlagState {
+    var inProgress = false; private set
+    var paused = false; private set
+    fun begin() { inProgress = true; paused = true }
+    /** success: keep pause (uid is going away); abort/failure: lift it. */
+    fun end(success: Boolean) { inProgress = false; if (!success) paused = false }
 }
