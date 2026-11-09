@@ -13,7 +13,9 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import javax.inject.Inject
 
@@ -87,6 +89,15 @@ class AlarmReceiver : BroadcastReceiver() {
         // so the re-arm runs in `finally` restores the "either way" invariant the old comment here
         // only stated, rather than enforced.
         try {
+            // Notification break: post nothing and record no SHOWN event. The `finally` still
+            // re-arms, and the scheduler points the next alarm at the first check-in after the end.
+            if (scheduler.isGlobalBreakActive()) {
+                Log.i(TAG, "fireBatch: notification break active — posting nothing")
+                return
+            }
+            // A break that has just ended may not be swept yet; record its Skipped slots first so
+            // they are not listed as unresolved.
+            scheduler.reconcileBreaks()
             val unresolved = scheduler.unresolvedBatchOccurrencesFor(System.currentTimeMillis())
             if (unresolved.isEmpty()) {
                 Log.i(TAG, "fireBatch: nothing unresolved — posting nothing")   // SD-e
@@ -102,9 +113,13 @@ class AlarmReceiver : BroadcastReceiver() {
             // SB-1 fix (AUDIT_2026-09-16.md) — the alarm that just fired, whether the regular
             // check-in or a snoozed one, has consumed any pending snooze; clear it before
             // re-arming so it cannot leak into tomorrow's re-arm decision.
-            scheduler.clearBatchSnooze()
-            // Re-arm for tomorrow either way, so the chain never breaks.
-            scheduler.armBatchCheckIn()
+            // NonCancellable: the 8 s withTimeout (or a killed scope) cancels this coroutine, and
+            // a cancelled re-arm would break the self-rearming chain (F-016 / C4-19).
+            withContext(NonCancellable) {
+                scheduler.clearBatchSnooze()
+                // Re-arm for tomorrow either way, so the chain never breaks.
+                scheduler.armBatchCheckIn()
+            }
         }
     }
 
@@ -119,6 +134,12 @@ class AlarmReceiver : BroadcastReceiver() {
      * that function's KDoc for why the channel itself is silent.
      */
     private suspend fun fireRestDone() {
+        // Notification break covers the rest-timer alert too (owner decision A2.6). The on-screen
+        // ring is untouched; only the notification and tone are withheld.
+        if (scheduler.isGlobalBreakActive()) {
+            Log.i(TAG, "fireRestDone: notification break active — not posting")
+            return
+        }
         val toneUri = db.appSettingsDao().getSettings()?.restTimerSoundUri
         notificationUtils.showRestDoneNotification(toneUri)
     }
@@ -148,10 +169,11 @@ class AlarmReceiver : BroadcastReceiver() {
             return
         }
 
-        // Cooldown guard — do not fire or re-arm during a notification break.
-        val cooldownUntil = db.appSettingsDao().getSettings()?.cooldownUntilEpoch ?: 0L
-        if (cooldownUntil > System.currentTimeMillis()) {
-            Log.i(TAG, "fireHabit: cooldown active until $cooldownUntil — skipping")
+        // Break / item-snooze guard: post nothing, record no SHOWN, arm no refire. No chain is lost:
+        // arm-through already armed the first slot after the end. The slot is swept to SKIPPED.
+        val suppressed = scheduler.suppressedUntilFor(occ.habitId)
+        if (suppressed > 0L) {
+            Log.i(TAG, "fireHabit: break/snooze active until $suppressed — skipping")
             return
         }
 
@@ -215,10 +237,10 @@ class AlarmReceiver : BroadcastReceiver() {
             return
         }
 
-        // Cooldown guard — do not fire or re-arm during a notification break.
-        val cooldownUntil = db.appSettingsDao().getSettings()?.cooldownUntilEpoch ?: 0L
-        if (cooldownUntil > System.currentTimeMillis()) {
-            Log.i(TAG, "fireFoodMed: cooldown active until $cooldownUntil — skipping")
+        // Break / item-snooze guard — see fireHabit.
+        val suppressed = scheduler.suppressedUntilFor(occ.taskId)
+        if (suppressed > 0L) {
+            Log.i(TAG, "fireFoodMed: break/snooze active until $suppressed — skipping")
             return
         }
 

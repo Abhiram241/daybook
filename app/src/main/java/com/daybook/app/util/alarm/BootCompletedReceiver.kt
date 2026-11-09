@@ -71,6 +71,9 @@ class BootCompletedReceiver : BroadcastReceiver() {
                 // foreground one, so 20s leaves headroom for a cold Room + Hilt init.
                 withTimeout(20_000) {
                     scheduler.syncAll()
+                    // WorkManager normally survives a reboot; re-pointing the expiry worker also
+                    // covers a wiped work database or a package replace.
+                    scheduler.scheduleBreakExpiry()
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "re-arm after $action failed", t)

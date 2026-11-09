@@ -272,6 +272,7 @@ dependencies {
     // inject OccurrenceScheduler.
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.hilt:hilt-work:1.2.0")
+    implementation("androidx.profileinstaller:profileinstaller:1.3.1")
     kapt("androidx.hilt:hilt-compiler:1.2.0")
     
     // Coroutines

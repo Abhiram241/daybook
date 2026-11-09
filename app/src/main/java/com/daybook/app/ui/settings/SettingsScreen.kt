@@ -153,6 +153,9 @@ fun SettingsScreen(
     val accentName = (settings?.accentColor ?: AccentColor.DEFAULT).name
         .lowercase().replaceFirstChar { it.uppercase() }
 
+    // F-040: leaving the screen (back, hub navigation) must not drop an uncommitted name edit.
+    DisposableEffect(Unit) { onDispose { viewModel.commitName() } }
+
     if (nameDraft != null && editingName) {
         LaunchedEffect(nameDraft) {
             nameSavedCue = false
@@ -170,7 +173,9 @@ fun SettingsScreen(
             title = "Sign out?",
             text = {
                 Text(
-                    "Signing out clears Daybook's data on this device. Your data re-syncs when you sign back in.",
+                    "Signing out clears Daybook's data on this device. Your data re-syncs when you sign back in. " +
+                        "If you have changes that have not synced yet, sign-out may be refused; use " +
+                        "'Sign out anyway' on the Account screen to discard them.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = DaybookColors.TextMuted
                 )
@@ -204,7 +209,7 @@ fun SettingsScreen(
                     name = settings?.userName ?: "",
                     subtitle = "Your Daybook",
                     photoPath = profilePhotoPath,
-                    onEditName = { editingName = !editingName },
+                    onEditName = { if (editingName) viewModel.commitName(); editingName = !editingName },
                     onPickPhoto = pickPhoto
                 )
                 if (profilePhotoPath != null) {
@@ -1005,8 +1010,9 @@ fun NotificationSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Pause all reminders for a set number of days. " +
-                           "Nothing is dropped — your schedule resumes automatically.",
+                    text = "Pause all reminders for a set number of days, including hydration, the " +
+                           "batch check-in and the rest timer alert. Reminders during the break " +
+                           "are recorded as skipped, and your schedule resumes automatically.",
                     style = DaybookText.Caption,
                     color = DaybookColors.TextMuted
                 )
@@ -1037,7 +1043,11 @@ fun NotificationSettingsScreen(
                 )
 
                 if (cooldownActive) {
-                    val remaining = cooldownUntilEpoch - System.currentTimeMillis()
+                    // Minute ticker so the count stays right while the screen is open.
+                    val nowMs by produceState(System.currentTimeMillis(), cooldownActive) {
+                        while (cooldownActive) { value = System.currentTimeMillis(); delay(60_000L) }
+                    }
+                    val remaining = cooldownUntilEpoch - nowMs
                     val daysLeft = ((remaining / 86_400_000L) + 1L).coerceAtLeast(1L)
                     Text(
                         text = "Break active — $daysLeft ${if (daysLeft == 1L) "day" else "days"} remaining.",
@@ -1061,6 +1071,9 @@ fun NotificationSettingsScreen(
                 }
             }
         }
+
+        // ---- Per-item snooze (DB v40). Settings-only entry point. -----------------------
+        ItemSnoozeSection()
 
         // ---- Default snooze (rec 3 / N2) ----------------------------------------------
         Spacer(Modifier.height(Spacing.listGap))

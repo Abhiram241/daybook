@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.repeatOnLifecycle
 // Battery: lifecycle-aware collection so the ViewModel's minute/boundary tickers and Room
 // pipelines stop while the app is backgrounded instead of running under WhileSubscribed forever.
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -106,13 +107,40 @@ fun HomeScreen(
     val hydrationUnit by viewModel.hydrationUnit.collectAsStateWithLifecycle()
 
     val cooldownActive by viewModel.cooldownActive.collectAsStateWithLifecycle()
-    var cooldownBannerDismissed by remember { mutableStateOf(false) }
+    var cooldownBannerDismissed by rememberSaveable { mutableStateOf(false) }
 
     // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 7 (N-2) — re-read on resume, same pattern
     // SettingsScreen's notification health row already uses (a channel/permission toggled in
     // system Settings and back doesn't otherwise trigger recomposition here).
     var notifTick by remember { mutableStateOf(0) }
-    LifecycleResumeEffect(Unit) { notifTick++; onPauseOrDispose { } }
+    LifecycleResumeEffect(Unit) { notifTick++; viewModel.onResume(); onPauseOrDispose { } }
+    // F-037: roll the date/greeting when the system clock, date or zone changes while we are open.
+    val clockContext = LocalContext.current
+    DisposableEffect(clockContext) {
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context?, i: Intent?) { viewModel.onResume() }
+        }
+        val filter = android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_DATE_CHANGED)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            clockContext, receiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose { runCatching { clockContext.unregisterReceiver(receiver) } }
+    }
+    // Minute tick while the screen is visible: re-buckets Overdue/Now/Later as time passes.
+    var minuteTick by remember { mutableStateOf(0) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                delay(60_000L - System.currentTimeMillis() % 60_000L)
+                minuteTick++
+            }
+        }
+    }
     val notificationsBlocked = remember(notifTick) { viewModel.notificationBlockReason() != null }
 
     // rec 1 (C4): seed the calendar expand state from `calendar_default_expanded` on first
@@ -134,7 +162,7 @@ fun HomeScreen(
     // UX overhaul item 7 — "Group by type" is session state (survives rotation), never an
     // app_settings column. Off = the Overdue / Now / Later / Done time axis.
     var groupByType by rememberSaveable { mutableStateOf(false) }
-    val reminderSections = remember(visibleItems, selectedDate, today, groupByType) {
+    val reminderSections = remember(visibleItems, selectedDate, today, groupByType, minuteTick) {
         groupHomeItems(visibleItems, selectedDate, today, System.currentTimeMillis(), groupByType)
     }
     // HARD (D10.2): headline count + progress ratios stay bound to the UNFILTERED list.

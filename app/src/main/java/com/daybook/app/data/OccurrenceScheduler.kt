@@ -1,8 +1,13 @@
 package com.daybook.app.data
 
+import android.content.Context
 import android.util.Log
 import androidx.room.withTransaction
 import com.daybook.app.data.local.AppDatabase
+import com.daybook.app.data.local.PendingAlarmRef
+import com.daybook.app.data.model.AppSettings
+import com.daybook.app.data.model.FoodMedTask
+import com.daybook.app.data.model.ItemSnooze
 import com.daybook.app.data.model.Event
 import com.daybook.app.data.model.FoodMedEvent
 import com.daybook.app.data.model.FoodMedOccurrence
@@ -14,6 +19,8 @@ import com.daybook.app.data.model.Occurrence
 import com.daybook.app.util.DateTimeUtils
 import com.daybook.app.util.notification.NotificationIdSequence
 import com.daybook.app.util.notification.NotificationUtils
+import com.daybook.app.util.work.BreakExpiryWorker
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -95,7 +102,9 @@ class OccurrenceScheduler @Inject constructor(
     private val cloudSyncProvider: javax.inject.Provider<com.daybook.app.data.sync.CloudSyncRepository>,
     // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 12 (N-3): persists `batchSnoozeUntil` — no Hilt cycle
     // risk, SyncStateStore only depends on Context.
-    private val syncState: com.daybook.app.data.sync.SyncStateStore
+    private val syncState: com.daybook.app.data.sync.SyncStateStore,
+    // v40: the BreakExpiryWorker is enqueued from here (start/end of a break or item snooze).
+    @ApplicationContext private val context: Context
 ) {
     private companion object {
         const val TAG = "OccurrenceScheduler"
@@ -155,20 +164,8 @@ class OccurrenceScheduler @Inject constructor(
 
     /** All wall-clock instants for the next [WINDOW_DAYS] days matching the schedule. */
     private fun slots(timesJson: String, activeDaysJson: String): List<Long> {
-        val times = DateTimeUtils.jsonToTimes(timesJson)
-        if (times.isEmpty()) return emptyList()
-        val activeDays = DateTimeUtils.jsonToDays(activeDaysJson) // empty => every day
-        val zone = ZoneId.systemDefault()
         val today = LocalDate.now()
-        val out = ArrayList<Long>()
-        for (d in 0 until WINDOW_DAYS) {
-            val date = today.plusDays(d)
-            if (activeDays.isNotEmpty() && activeDays.none { it.name == date.dayOfWeek.name }) continue
-            for (t in times) {
-                out += date.atTime(t).atZone(zone).toInstant().toEpochMilli()
-            }
-        }
-        return out
+        return slotsBetween(timesJson, activeDaysJson, today, today.plusDays(WINDOW_DAYS - 1), ZoneId.systemDefault())
     }
 
     // ------------------------------------------------------------------ Food / Med
@@ -184,7 +181,7 @@ class OccurrenceScheduler @Inject constructor(
         }
         val now = System.currentTimeMillis()
         val taskSlots = slots(task.timesJson, task.activeDaysJson)
-        Log.i(TAG, "syncTask($taskId) label='${task.label}' times='${task.timesJson}' days='${task.activeDaysJson}' slots=${taskSlots.size}")
+        Log.i(TAG, "syncTask($taskId) slots=${taskSlots.size}")
         // v0.5.3 Phase 3 (A2): the occurrence id ("$taskId:$millis") is deterministic, but the
         // notification_id was minted fresh on every sweep and the previously-armed PendingIntent
         // (keyed on the old id's request code) was never cancelled — a leaked armed alarm per item
@@ -258,14 +255,19 @@ class OccurrenceScheduler @Inject constructor(
      * re-mints) the rows for slots still in the schedule.
      */
     private suspend fun armNextTaskInternal(taskId: String, allowCatchup: Boolean = true) {
-        // Cooldown guard — do not arm while a notification break is active.
-        val cooldownUntil = db.appSettingsDao().getSettings()?.cooldownUntilEpoch ?: 0L
-        if (cooldownUntil > System.currentTimeMillis()) {
-            Log.i(TAG, "armNextTask($taskId): cooldown active until $cooldownUntil — skipping arm")
-            return
-        }
         val now = System.currentTimeMillis()
-        val floor = if (allowCatchup) now - CATCHUP_WINDOW_MS else now
+        // Break "arm-through": never skip arming during a break. Cancel whatever is armed for a slot
+        // inside the break, then arm the first slot at/after its end, so the alarm fires on time
+        // with no worker. `breakEnd` also covers a window that has ended but not been swept yet, so
+        // a slot from inside the break is never caught up as a "recent miss".
+        val (globalEnd, itemEnd) = rawBreakEnds(taskId)
+        val active = suppressedUntil(globalEnd, itemEnd, now)
+        if (active > 0L) {
+            db.foodMedOccurrenceDao().pendingAlarmRefsBetween(taskId, 0L, active)
+                .forEach { notificationUtils.cancelReminderAlarm(it.id, it.notificationId, isHabit = false) }
+            Log.i(TAG, "armNextTask($taskId): break until $active — arming first slot after it")
+        }
+        val floor = maxOf(if (allowCatchup) now - CATCHUP_WINDOW_MS else now, globalEnd, itemEnd)
         val next = db.foodMedOccurrenceDao().getNextPendingForTask(taskId, floor)
         if (next == null) {
             Log.w(TAG, "armNextTask($taskId, catchup=$allowCatchup): no pending occurrence in window — nothing armed")
@@ -363,7 +365,7 @@ class OccurrenceScheduler @Inject constructor(
         val checkinTime = db.appSettingsDao().getSettings()?.habitCheckinTime ?: DEFAULT_CHECKIN
         val timesJson = effectiveTimesJson(habit, checkinTime)
         val habitSlots = slots(timesJson, habit.activeDaysJson)
-        Log.i(TAG, "syncHabit($habitId) title='${habit.title}' type=${habit.type} times='$timesJson' days='${habit.activeDaysJson}' slots=${habitSlots.size}")
+        Log.i(TAG, "syncHabit($habitId) type=${habit.type} slots=${habitSlots.size}")
         // v0.5.3 Phase 3 (A2) — see [syncTaskInternal]: spare the rows for slots still in the
         // schedule so their notification_id (and armed alarm) is reused, not leaked and re-minted.
         val wantedIds = habitSlots.filter { it >= now - 60_000L }.map { occId(habitId, it) }
@@ -412,14 +414,16 @@ class OccurrenceScheduler @Inject constructor(
             Log.i(TAG, "armNextHabit($habitId): type=${owner.type} does not arm its own alarm — skipping")
             return
         }
-        // Cooldown guard — do not arm while a notification break is active.
-        val cooldownUntil = db.appSettingsDao().getSettings()?.cooldownUntilEpoch ?: 0L
-        if (cooldownUntil > System.currentTimeMillis()) {
-            Log.i(TAG, "armNextHabit($habitId): cooldown active until $cooldownUntil — skipping arm")
-            return
-        }
         val now = System.currentTimeMillis()
-        val floor = if (allowCatchup) now - CATCHUP_WINDOW_MS else now
+        // Arm-through, see armNextTaskInternal.
+        val (globalEnd, itemEnd) = rawBreakEnds(habitId)
+        val active = suppressedUntil(globalEnd, itemEnd, now)
+        if (active > 0L) {
+            db.habitOccurrenceDao().pendingAlarmRefsBetween(habitId, 0L, active)
+                .forEach { notificationUtils.cancelReminderAlarm(it.id, it.notificationId, isHabit = true) }
+            Log.i(TAG, "armNextHabit($habitId): break until $active — arming first slot after it")
+        }
+        val floor = maxOf(if (allowCatchup) now - CATCHUP_WINDOW_MS else now, globalEnd, itemEnd)
         val next = db.habitOccurrenceDao().getNextPendingForHabit(habitId, floor)
         if (next == null) {
             Log.w(TAG, "armNextHabit($habitId, catchup=$allowCatchup): no pending occurrence in window — nothing armed")
@@ -493,6 +497,9 @@ class OccurrenceScheduler @Inject constructor(
     // ------------------------------------------------------------------ bulk
 
     suspend fun syncAll() {
+        // Break bookkeeping first: sweep elapsed break slots to SKIPPED and clear ended windows, so
+        // the per-item arm below never sees a slot from inside a break as a recent miss.
+        reconcileBreaks()
         // Per-item locking (not one lock for the whole sweep) so a notification action can still
         // slip between items instead of waiting out the entire pass.
         db.foodMedTaskDao().getActiveTasks().first().forEach { syncTask(it.id) }
@@ -516,6 +523,189 @@ class OccurrenceScheduler @Inject constructor(
         armBatchCheckIn()
     }
 
+    // ------------------------------------------------------------------ notification break + item snooze (DB v40)
+
+    /** Raw ends of the global break and of [itemId]'s snooze (0 = none), even if already past. */
+    private suspend fun rawBreakEnds(itemId: String?): Pair<Long, Long> {
+        val global = db.appSettingsDao().getSettings()?.cooldownUntilEpoch ?: 0L
+        val item = itemId?.let { db.itemSnoozeDao().get(it)?.untilEpoch } ?: 0L
+        return global to item
+    }
+
+    /** > 0 while the global break or [itemId]'s own snooze is active: the instant it ends. */
+    suspend fun suppressedUntilFor(itemId: String): Long {
+        val (g, i) = rawBreakEnds(itemId)
+        return suppressedUntil(g, i, System.currentTimeMillis())
+    }
+
+    /** True while the global break is active. */
+    suspend fun isGlobalBreakActive(): Boolean =
+        (db.appSettingsDao().getSettings()?.cooldownUntilEpoch ?: 0L) > System.currentTimeMillis()
+
+    /** Starts (or restarts) the global break for [days] (clamped 1..30), then re-arms everything. */
+    suspend fun startBreak(days: Int) {
+        val d = clampBreakDays(days)
+        // Bank what an already-running break has swept so far before its window is replaced.
+        reconcileBreaks()
+        val now = System.currentTimeMillis()
+        val dao = db.appSettingsDao()
+        dao.insertIfAbsent(AppSettings())
+        val current = dao.getSettings()
+        val keepStart = current != null && current.cooldownUntilEpoch > now && current.cooldownStartedEpoch > 0L
+        dao.startCooldown(d, if (keepStart) current!!.cooldownStartedEpoch else now, now + d * DAY_MS)
+        syncAll()
+        scheduleBreakExpiry()
+    }
+
+    /** Ends the global break now: sweeps the elapsed part to SKIPPED once, clears it, re-arms. */
+    suspend fun endBreak() {
+        syncMutex.withLock { reconcileBreaksInternal(endGlobalNow = true) }
+        syncAll()
+        scheduleBreakExpiry()
+    }
+
+    /** Snoozes one habit/task for [days] (clamped 1..30). Hydration is a task. */
+    suspend fun startItemSnooze(itemId: String, itemType: String, days: Int) {
+        val d = clampBreakDays(days)
+        reconcileBreaks()
+        val now = System.currentTimeMillis()
+        val existing = db.itemSnoozeDao().get(itemId)
+        val keepStart = existing != null && existing.untilEpoch > now && existing.startedEpoch > 0L
+        db.itemSnoozeDao().upsert(
+            ItemSnooze(itemId, itemType, if (keepStart) existing!!.startedEpoch else now, now + d * DAY_MS)
+        )
+        resyncItem(itemId, itemType)
+        scheduleBreakExpiry()
+    }
+
+    /** Ends one item's snooze now (sweep first, then clear), and re-arms just that item. */
+    suspend fun endItemSnooze(itemId: String) {
+        val type = db.itemSnoozeDao().get(itemId)?.itemType ?: return
+        syncMutex.withLock { reconcileBreaksInternal(endItemNow = itemId) }
+        resyncItem(itemId, type)
+        scheduleBreakExpiry()
+    }
+
+    private suspend fun resyncItem(itemId: String, itemType: String) {
+        if (itemType == ItemSnooze.TYPE_HABIT) syncHabit(itemId) else syncTask(itemId)
+    }
+
+    /** Points [BreakExpiryWorker] at the earliest remaining end, or cancels it when none is left. */
+    suspend fun scheduleBreakExpiry() {
+        val global = db.appSettingsDao().getSettings()?.cooldownUntilEpoch ?: 0L
+        val next = earliestBreakEnd(global, db.itemSnoozeDao().getAll().map { it.untilEpoch })
+        runCatching {
+            if (next == 0L) BreakExpiryWorker.cancel(context) else BreakExpiryWorker.enqueueNext(context, next)
+        }.onFailure { Log.w(TAG, "scheduleBreakExpiry failed", it) }
+    }
+
+    /**
+     * Records the elapsed part of every break/snooze as SKIPPED and clears the ended ones.
+     * Idempotent: a second run finds nothing left to change. Called at the top of [syncAll], so
+     * launch, boot, clock change and the expiry worker all reach it.
+     */
+    suspend fun reconcileBreaks() = syncMutex.withLock { reconcileBreaksInternal() }
+
+    private class SweepResult {
+        val habitRefs = ArrayList<PendingAlarmRef>()
+        val taskRefs = ArrayList<PendingAlarmRef>()
+    }
+
+    private suspend fun reconcileBreaksInternal(endGlobalNow: Boolean = false, endItemNow: String? = null) {
+        val now = System.currentTimeMillis()
+        val settings = db.appSettingsDao().getSettings()
+        val snoozes = db.itemSnoozeDao().getAll()
+        val globalUntil = settings?.cooldownUntilEpoch ?: 0L
+        if (globalUntil <= 0L && snoozes.isEmpty()) return
+        val checkin = settings?.habitCheckinTime ?: DEFAULT_CHECKIN
+        val hydrationId = settings?.hydrationTaskId
+        val result = SweepResult()
+        // Read before the transaction: collecting a Flow inside withTransaction can deadlock Room.
+        val allHabits = if (globalUntil > 0L) db.habitDao().getActiveHabits().first() else emptyList()
+        val allTasks = if (globalUntil > 0L) db.foodMedTaskDao().getActiveTasks().first() else emptyList()
+        db.withTransaction {
+            if (settings != null && globalUntil > 0L) {
+                val start = settings.cooldownStartedEpoch.takeIf { it > 0L }
+                    ?: (globalUntil - settings.cooldownDays * DAY_MS)   // break begun before v40
+                val until = if (endGlobalNow) minOf(globalUntil, now) else globalUntil
+                for (h in allHabits) sweepHabit(h, start, until, now, checkin, result)
+                for (t in allTasks) sweepTask(t, start, until, now, hydrationId, result)
+                if (until <= now) db.appSettingsDao().clearCooldownWindow()
+            }
+            for (sn in snoozes) {
+                val until = if (sn.itemId == endItemNow) minOf(sn.untilEpoch, now) else sn.untilEpoch
+                val found = if (sn.itemType == ItemSnooze.TYPE_HABIT) {
+                    db.habitDao().getHabitById(sn.itemId)?.takeIf { !it.isArchived }
+                        ?.also { sweepHabit(it, sn.startedEpoch, until, now, checkin, result) } != null
+                } else {
+                    db.foodMedTaskDao().getTaskById(sn.itemId)?.takeIf { !it.isArchived }
+                        ?.also { sweepTask(it, sn.startedEpoch, until, now, hydrationId, result) } != null
+                }
+                if (!found || until <= now) db.itemSnoozeDao().delete(sn.itemId)
+            }
+        }
+        // Alarms and shade notifications are outside the DB transaction; do them after it commits.
+        result.habitRefs.forEach {
+            notificationUtils.cancelReminderAlarm(it.id, it.notificationId, isHabit = true)
+            notificationUtils.cancelNotification(it.notificationId)
+        }
+        result.taskRefs.forEach {
+            notificationUtils.cancelReminderAlarm(it.id, it.notificationId, isHabit = false)
+            notificationUtils.cancelNotification(it.notificationId)
+        }
+        if (result.habitRefs.isNotEmpty() || result.taskRefs.isNotEmpty()) {
+            Log.i(TAG, "reconcileBreaks: swept ${result.habitRefs.size} habit + ${result.taskRefs.size} task slots to SKIPPED")
+        }
+    }
+
+    private suspend fun sweepHabit(h: Habit, start: Long, until: Long, now: Long, checkin: String, out: SweepResult) {
+        if (isNoScheduleHabit(h.type)) return
+        val w = breakSkipWindow(start, until, now, notBefore = h.createdAt) ?: return
+        val dao = db.habitOccurrenceDao()
+        out.habitRefs += dao.pendingAlarmRefsBetween(h.id, w.fromMs, w.toMs)
+        dao.skipPendingBetween(h.id, w.fromMs, w.toMs)
+        val slots = slotsBetween(
+            effectiveTimesJson(h, checkin), h.activeDaysJson,
+            DateTimeUtils.timestampToLocalDate(w.fromMs), DateTimeUtils.timestampToLocalDate(w.toMs - 1),
+            ZoneId.systemDefault()
+        )
+        val existing = dao.existingIdsForHabit(h.id).mapNotNull { it.substringAfterLast(':').toLongOrNull() }.toSet()
+        for (millis in slotsToMint(slots, w, existing)) {
+            dao.insert(
+                HabitOccurrence(
+                    id = occId(h.id, millis), habitId = h.id, scheduledFor = millis,
+                    status = Occurrence.Status.SKIPPED, notificationId = notificationIds.next(),
+                    localDate = DateTimeUtils.timestampToLocalDate(millis).toString()
+                )
+            )
+        }
+    }
+
+    private suspend fun sweepTask(t: FoodMedTask, start: Long, until: Long, now: Long, hydrationId: String?, out: SweepResult) {
+        val w = breakSkipWindow(start, until, now, notBefore = t.createdAt) ?: return
+        val dao = db.foodMedOccurrenceDao()
+        out.taskRefs += dao.pendingAlarmRefsBetween(t.id, w.fromMs, w.toMs)
+        dao.skipPendingBetween(t.id, w.fromMs, w.toMs)
+        // Hydration is a log, not a prompt you answer: existing pending rows are retired but no
+        // "missed" rows are invented for it.
+        if (t.id == hydrationId) return
+        val slots = slotsBetween(
+            t.timesJson, t.activeDaysJson,
+            DateTimeUtils.timestampToLocalDate(w.fromMs), DateTimeUtils.timestampToLocalDate(w.toMs - 1),
+            ZoneId.systemDefault()
+        )
+        val existing = dao.existingIdsForTask(t.id).mapNotNull { it.substringAfterLast(':').toLongOrNull() }.toSet()
+        for (millis in slotsToMint(slots, w, existing)) {
+            dao.insert(
+                FoodMedOccurrence(
+                    id = occId(t.id, millis), taskId = t.id, scheduledFor = millis,
+                    status = Occurrence.Status.SKIPPED, notificationId = notificationIds.next(),
+                    localDate = DateTimeUtils.timestampToLocalDate(millis).toString()
+                )
+            )
+        }
+    }
+
     // ------------------------------------------------------------------ BATCH habit check-in (v0.5.2)
 
     /**
@@ -532,6 +722,9 @@ class OccurrenceScheduler @Inject constructor(
         val now = System.currentTimeMillis()
         var trigger = LocalDate.now().atTime(time).atZone(zone).toInstant().toEpochMilli()
         if (trigger <= now) trigger = LocalDate.now().plusDays(1).atTime(time).atZone(zone).toInstant().toEpochMilli()
+        // Global break: the first check-in at/after its end (arm-through, as for per-item alarms).
+        val breakEnd = db.appSettingsDao().getSettings()?.cooldownUntilEpoch ?: 0L
+        if (breakEnd > now) trigger = nextCheckinAtOrAfter(breakEnd, hhmm, zone)
         // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 12 (N-3): an in-flight snooze (persisted, survives
         // this call) must win over the next scheduled check-in — otherwise any `syncAll()` sweep
         // that re-arms this alarm (a routine sweep, not just a user action) would silently discard
@@ -545,7 +738,8 @@ class OccurrenceScheduler @Inject constructor(
         // over the next scheduled check-in, whichever of today/tomorrow that is — use `minOf` so
         // the SOONER of the two fires, and only when the snooze is still ahead of `now`.
         val snooze = syncState.batchSnoozeUntil
-        trigger = if (snooze > now) minOf(trigger, snooze) else trigger
+        // A snooze that lands inside a break is ignored (the break wins).
+        trigger = if (snooze > now && !(breakEnd > now && snooze < breakEnd)) minOf(trigger, snooze) else trigger
         notificationUtils.scheduleBatchCheckInAlarm(quietDefer(trigger))
     }
 
@@ -554,7 +748,9 @@ class OccurrenceScheduler @Inject constructor(
         val date = DateTimeUtils.timestampToLocalDate(atMillis)
         val dayStart = DateTimeUtils.startOfDay(date)
         val dayEnd = DateTimeUtils.startOfDay(date.plusDays(1))
-        val habits = db.habitDao().getActiveHabits().first()
+        val now = System.currentTimeMillis()
+        val snoozedIds = db.itemSnoozeDao().getAll().filter { it.untilEpoch > now }.map { it.itemId }.toSet()
+        val habits = db.habitDao().getActiveHabits().first().filter { it.id !in snoozedIds }
         if (habits.none { it.type == HabitType.BATCH }) return emptyList()
         val occs = db.habitOccurrenceDao()
             .getAllOccurrencesInTimeRange(dayStart, dayEnd - 1)
@@ -589,6 +785,11 @@ class OccurrenceScheduler @Inject constructor(
 
     /** Snooze on the combined notification: re-post after the global default interval. */
     suspend fun snoozeBatchCheckIn() = syncMutex.withLock {
+        // During a global break nothing re-fires: drop the notification, leave the (arm-through) alarm.
+        if ((db.appSettingsDao().getSettings()?.cooldownUntilEpoch ?: 0L) > System.currentTimeMillis()) {
+            notificationUtils.cancelNotification(NotificationUtils.BATCH_NOTIFICATION_ID)
+            return@withLock
+        }
         // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 12 (N-3): take syncMutex for symmetry with
         // completeAllBatchToday (both mutate the same batch-check-in state) and PERSIST the snooze
         // so a later armBatchCheckIn() call (from any syncAll() sweep) doesn't silently discard it.
@@ -768,6 +969,8 @@ class OccurrenceScheduler @Inject constructor(
         // Floor at 10 min: Doze rate-limits setExactAndAllowWhileIdle to ~one per app per ~10 min.
         val snoozeMs = (task?.snoozeIntervalMinutes ?: 10).coerceAtLeast(10) * 60_000L
         notificationUtils.cancelNotification(occ.notificationId)
+        // A break or item snooze that is active now owns the schedule: no re-fire inside it.
+        if (suppressedUntilFor(occ.taskId) > 0L) return@withLock
         notificationUtils.scheduleReminderAlarm(occ.id, occ.notificationId, isHabit = false, triggerAtMillis = quietDefer(System.currentTimeMillis() + snoozeMs), isRefire = true)
     }
 
@@ -843,6 +1046,8 @@ class OccurrenceScheduler @Inject constructor(
         val habit = db.habitDao().getHabitById(occ.habitId)
         val snoozeMs = (habit?.snoozeIntervalMinutes ?: 10).coerceAtLeast(10) * 60_000L
         notificationUtils.cancelNotification(occ.notificationId)
+        // See snoozeFoodMed.
+        if (suppressedUntilFor(occ.habitId) > 0L) return@withLock
         notificationUtils.scheduleReminderAlarm(occ.id, occ.notificationId, isHabit = true, triggerAtMillis = quietDefer(System.currentTimeMillis() + snoozeMs), isRefire = true)
     }
 
