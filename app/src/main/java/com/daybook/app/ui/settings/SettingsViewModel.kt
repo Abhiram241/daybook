@@ -416,9 +416,20 @@ class SettingsViewModel @Inject constructor(
     fun shareLatestExport(onNoFile: () -> Unit, onShare: (android.net.Uri) -> Unit) {
         safeLaunch {
             try {
-                val json = exportImportRepository.exportAllData()
-                val uri = storageUtils.writeShareFile(json)
-                onShare(uri)
+                // F-011: pull every evicted cloud month first so the file is complete; offline aborts.
+                try {
+                    val r = cloudSync.hydrateAll()
+                    if (r is HydrateResult.Offline) {
+                        _exportResult.value = "Couldn't reach the cloud to include older months. Connect to the internet and try again."
+                        onNoFile()
+                        return@safeLaunch
+                    }
+                    val json = exportImportRepository.exportAllData()
+                    val uri = storageUtils.writeShareFile(json)
+                    onShare(uri)
+                } finally {
+                    cloudSync.endRangeExport()
+                }
             } catch (t: Throwable) {
                 // Phase 13 (C-14): Throwable, not Exception — see importFromUri's identical note.
                 _exportResult.value = "Share failed: ${t.message}"
@@ -452,9 +463,9 @@ class SettingsViewModel @Inject constructor(
                     // v0.5.3 Phase 6 (S5): pin the sync bookkeeping to exactly the months this file
                     // covered, so the next push's changedMonths diff can't phantom-delete a cloud
                     // month that simply wasn't in the file (range files especially).
-                    runCatching { cloudSync.onLocalDataReplaced(result.coveredMonths) }
-                    // Restored rows are inert until something re-arms their alarms (REV-13).
-                    runCatching { occurrenceScheduler.syncAll() }
+                    // F-031: NonCancellable bookkeeping (onLocalDataReplaced + scheduler.syncAll, REV-13).
+                    // SY-06: importAllData is a full replace.
+                    runCatching { cloudSync.finishImport(result.coveredMonths, fullReplace = true) }
                     "Import successful: ${result.message ?: "Data imported"}"
                 } else {
                     "Import failed: ${result.message}"

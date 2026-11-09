@@ -263,20 +263,9 @@ class ExportImportRepository @Inject constructor(
             val (healthDays, healthSessions, healthWeightReadings) = mapDaysToHealth(backup.days)
 
             database.withTransaction {
-                database.workoutDao().deleteAllSets()
-                database.workoutDao().deleteAllExercises()
-                database.workoutDao().deleteAllSessions()
-                // Item 12 fix — every session is about to be deleted; its photo ROWS must go with
-                // it. The actual FILES are reclaimed by `WorkoutPhotoStore.sweepOrphans` (the
-                // daily worker) rather than threading a collected-paths list through this
-                // full-wipe path — see that function's KDoc.
-                database.workoutPhotoDao().deleteAll()
-                database.routineDao().deleteAllRoutineExercises()
-                database.routineDao().deleteAllRoutines()
-                database.exerciseDao().deleteAll()
-                database.healthDao().deleteAllSessions()
-                database.healthDao().deleteAllDays()
-                database.healthDao().deleteAllWeightReadings()
+                // ROOM-06: table list lives in DataTables (BEAST_IMPORT_REPLACE). Photo rows go with
+                // their sessions; FILES are reclaimed by WorkoutPhotoStore.sweepOrphans.
+                com.daybook.app.data.local.DataTables.clear(database, com.daybook.app.data.local.DataTables.Scope.BEAST_IMPORT_REPLACE)
 
                 if (customExercises.isNotEmpty()) database.exerciseDao().insertAll(customExercises)
                 if (routines.isNotEmpty()) database.routineDao().upsertRoutines(routines)
@@ -791,32 +780,8 @@ class ExportImportRepository @Inject constructor(
             }
 
             database.withTransaction {
-                // Order matters only for readability — there are no FK constraints.
-                database.habitEventDao().deleteAll()
-                database.foodMedEventDao().deleteAll()
-                database.habitOccurrenceDao().deleteAll()
-                database.foodMedOccurrenceDao().deleteAll()
-                database.habitDao().deleteAll()
-                database.foodMedTaskDao().deleteAll()
-                database.customCategoryDao().deleteAll()
-                database.customPromptDao().deleteAll()
-                // A4: wipe the six workout tables — sets/blocks before sessions, routine rows
-                // before routines, purely for readability (no FK to satisfy either way).
-                database.workoutDao().deleteAllSets()
-                database.workoutDao().deleteAllExercises()
-                database.workoutDao().deleteAllSessions()
-                // Item 12 fix — see the identical comment in `importBeastModeBackup` above.
-                database.workoutPhotoDao().deleteAll()
-                database.routineDao().deleteAllRoutineExercises()
-                database.routineDao().deleteAllRoutines()
-                database.exerciseDao().deleteAll()
-                // B5: wipe the health tables too, same full-replace treatment.
-                database.healthDao().deleteAllSessions()
-                database.healthDao().deleteAllDays()
-                database.healthDao().deleteAllWeightReadings()
-                // DAILY_REPORT_PLAN.md §3.6 — full-replace wipe also covers the AI summary cache.
-                database.dailyReportAiSummaryDao().deleteAll()
-                database.hydrationDao().deleteAll()
+                // ROOM-06/07: table list lives in DataTables (FULL_IMPORT_REPLACE; also clears ai_exclusions).
+                com.daybook.app.data.local.DataTables.clear(database, com.daybook.app.data.local.DataTables.Scope.FULL_IMPORT_REPLACE)
 
                 if (habits.isNotEmpty()) database.habitDao().insertAll(*habits.toTypedArray())
                 if (tasks.isNotEmpty()) database.foodMedTaskDao().insertAll(*tasks.toTypedArray())
@@ -1195,10 +1160,17 @@ class ExportImportRepository @Inject constructor(
      *  - delete only the habit / task rows whose id is absent from [defs];
      *  - **never touch** `habit_events`, `food_med_events`, `habit_occurrences`,
      *    `food_med_occurrences`.
+     *
+     * SYNC-001/002 (F-003 Phase A): with [preserveLocal] the apply is ADDITIVE. Rows that already
+     * exist locally are left exactly as they are (they may carry an unpushed edit), ids absent from
+     * [defs] are never pruned, categories/prompts are unioned. Only ids this device has never seen
+     * are inserted. The caller then re-pushes the merged set. Deletes made elsewhere are not
+     * propagated in this mode (the tombstone gap, F-003 Phase B, deferred).
      */
     suspend fun applyRemoteDefinitions(
         defs: Definitions,
-        exercisesAndRoutinesAuthoritative: Boolean = true
+        exercisesAndRoutinesAuthoritative: Boolean = true,
+        preserveLocal: Boolean = false
     ): ImportResult {
         if (defs.habits.isEmpty() && defs.intakeReminders.isEmpty()) {
             return ImportResult(success = false, message = UNSUPPORTED)
@@ -1217,7 +1189,7 @@ class ExportImportRepository @Inject constructor(
                 existingTasks.associate { it.id to it.createdAt }, now
             )
 
-            val habits = defs.habits.map { d ->
+            val habits = defs.habits.filter { !preserveLocal || it.id !in existingHabitNotif }.map { d ->
                 Habit(
                     id = d.id,
                     title = d.name,
@@ -1237,7 +1209,7 @@ class ExportImportRepository @Inject constructor(
                     journalQuestionsJson = DateTimeUtils.journalQuestionsToJson(d.journalQuestions)
                 )
             }
-            val tasks = defs.intakeReminders.map { d ->
+            val tasks = defs.intakeReminders.filter { !preserveLocal || it.id !in existingTaskNotif }.map { d ->
                 FoodMedTask(
                     id = d.id,
                     label = d.name,
@@ -1260,33 +1232,41 @@ class ExportImportRepository @Inject constructor(
                     defaultOutsideFood = d.defaultOutsideFood?.takeIf { it }
                 )
             }
-            val remoteHabitIds = habits.mapTo(HashSet()) { it.id }
-            val remoteTaskIds = tasks.mapTo(HashSet()) { it.id }
+            // Pruning compares against the FULL remote id set, not the (possibly filtered) rows above.
+            val remoteHabitIds = defs.habits.mapTo(HashSet()) { it.id }
+            val remoteTaskIds = defs.intakeReminders.mapTo(HashSet()) { it.id }
             val categories = defs.customCategories.map { it.trim() }
                 .filter { it.isNotBlank() }.distinct().map { CustomCategory(name = it) }
             val prompts = defs.customPrompts.map { it.trim() }
                 .filter { it.isNotBlank() }.distinct().map { CustomPrompt(name = it) }
             // A4 (§4.4 item 5): custom exercises + routines are definitions too.
+            val localExerciseIds = if (preserveLocal) database.exerciseDao().getAll().mapTo(HashSet()) { it.id } else emptySet<String>()
+            val localRoutineIds = if (preserveLocal) {
+                database.routineDao().getAllRoutinesIncludingArchived().mapTo(HashSet()) { it.id }
+            } else emptySet<String>()
             val remoteExercises = defs.customExercises.map { it.toEntity() }
             val remoteExerciseIds = remoteExercises.mapTo(HashSet()) { it.id }
             val remoteRoutines = defs.routines.map { it.toRoutineEntity() }
             val remoteRoutineIds = remoteRoutines.mapTo(HashSet()) { it.id }
-            val remoteRoutineExercises = defs.routines.flatMap { it.toChildEntities() }
+            val newRoutines = remoteRoutines.filter { it.id !in localRoutineIds }
+            val newRoutineIds = newRoutines.mapTo(HashSet()) { it.id }
+            val newRoutineExercises = defs.routines.flatMap { it.toChildEntities() }
+                .filter { !preserveLocal || it.routineId in newRoutineIds }
 
             database.withTransaction {
                 if (habits.isNotEmpty()) database.habitDao().insertAll(*habits.toTypedArray())
                 if (tasks.isNotEmpty()) database.foodMedTaskDao().insertAll(*tasks.toTypedArray())
-                database.customCategoryDao().deleteAll()
+                if (!preserveLocal) database.customCategoryDao().deleteAll()
                 if (categories.isNotEmpty()) {
                     database.customCategoryDao().insertAll(*categories.toTypedArray())
                 }
-                database.customPromptDao().deleteAll()
+                if (!preserveLocal) database.customPromptDao().deleteAll()
                 if (prompts.isNotEmpty()) {
                     database.customPromptDao().insertAll(*prompts.toTypedArray())
                 }
                 val (_, staleHabitsAll) = defsDelta(database.habitDao().allIds().toSet(), remoteHabitIds)
-                val staleHabits = staleHabitsAll - protectedHabitIds
-                if (staleHabits.isNotEmpty()) database.habitDao().deleteByIds(staleHabits.toList())
+                val staleHabits = if (preserveLocal) emptySet() else staleHabitsAll - protectedHabitIds
+                staleHabits.toList().chunked(SQLITE_MAX_VARS).forEach { database.habitDao().deleteByIds(it) }
                 // Build 57 — NEVER prune the system-managed Hydration task, even when the remote
                 // definitions don't carry it. It is created locally by `HydrationIntakeSync`, so
                 // there is always a window (a first launch after upgrade, or any pull that lands
@@ -1300,11 +1280,12 @@ class ExportImportRepository @Inject constructor(
                 // and re-established on every launch, so excluding it loses nothing.
                 val hydrationIds = database.foodMedTaskDao().hydrationTaskIds().toSet()
                 val (_, staleTasksAll) = defsDelta(database.foodMedTaskDao().allIds().toSet(), remoteTaskIds)
-                val staleTasks = staleTasksAll - hydrationIds - protectedTaskIds
-                if (staleTasks.isNotEmpty()) database.foodMedTaskDao().deleteByIds(staleTasks.toList())
+                val staleTasks = if (preserveLocal) emptySet() else staleTasksAll - hydrationIds - protectedTaskIds
+                staleTasks.toList().chunked(SQLITE_MAX_VARS).forEach { database.foodMedTaskDao().deleteByIds(it) }
 
                 // A4: upsert incoming custom exercises, delete local ones absent from the remote set.
-                if (remoteExercises.isNotEmpty()) database.exerciseDao().insertAll(remoteExercises)
+                val exercisesToInsert = remoteExercises.filter { !preserveLocal || it.id !in localExerciseIds }
+                if (exercisesToInsert.isNotEmpty()) database.exerciseDao().insertAll(exercisesToInsert)
                 // S-2 fix (AUDIT_2026-09-16.md) — a "Daybook" range file deliberately zeroes
                 // definitions.customExercises/.routines (exportDaybookRange), so the delta below
                 // would previously see an empty remote set and delete EVERY local custom exercise
@@ -1312,7 +1293,7 @@ class ExportImportRepository @Inject constructor(
                 // the cloud parent-doc path (whose definitions genuinely are the full remote state)
                 // and a file that actually carries exercises/routines get to prune; a Daybook-kind
                 // or empty-definitions file only upserts.
-                if (exercisesAndRoutinesAuthoritative) {
+                if (exercisesAndRoutinesAuthoritative && !preserveLocal) {
                     // Audit finding #7 — same recency protection as habits/tasks above, computed
                     // from the full local rows (needed for createdAt; allIds() alone isn't enough).
                     val existingExercises = database.exerciseDao().getAll()
@@ -1330,12 +1311,12 @@ class ExportImportRepository @Inject constructor(
 
                 // A4: a routine's child rows are replaced wholesale with its parent — delete by
                 // routine_id, then insert — the same rule `updateRoutine` uses (§4.4 item 5).
-                if (remoteRoutines.isNotEmpty()) database.routineDao().upsertRoutines(remoteRoutines)
-                remoteRoutines.forEach { database.routineDao().deleteRoutineExercises(it.id) }
-                if (remoteRoutineExercises.isNotEmpty()) {
-                    database.routineDao().upsertRoutineExercises(remoteRoutineExercises)
+                if (newRoutines.isNotEmpty()) database.routineDao().upsertRoutines(newRoutines)
+                newRoutines.forEach { database.routineDao().deleteRoutineExercises(it.id) }
+                if (newRoutineExercises.isNotEmpty()) {
+                    database.routineDao().upsertRoutineExercises(newRoutineExercises)
                 }
-                if (exercisesAndRoutinesAuthoritative) {
+                if (exercisesAndRoutinesAuthoritative && !preserveLocal) {
                     // Audit finding #7 — same recency protection as above.
                     val existingRoutines = database.routineDao().getAllRoutinesIncludingArchived()
                     val protectedRoutineIds = protectedFromPruneByRecency(
@@ -1347,7 +1328,7 @@ class ExportImportRepository @Inject constructor(
                     val staleRoutines = staleRoutinesAll - protectedRoutineIds
                     if (staleRoutines.isNotEmpty()) {
                         staleRoutines.forEach { database.routineDao().deleteRoutineExercises(it) }
-                        database.routineDao().deleteByIds(staleRoutines.toList())
+                        staleRoutines.toList().chunked(SQLITE_MAX_VARS).forEach { database.routineDao().deleteByIds(it) }
                     }
                 }
             }
@@ -1397,12 +1378,13 @@ class ExportImportRepository @Inject constructor(
                     if (it.isNotEmpty()) {
                         database.workoutDao().deleteSetsForSessions(it)
                         database.workoutDao().deleteExercisesForSessions(it)
-                        // Item 12 fix — these sessions are genuinely being deleted here (unlike
-                        // importMonth's same-shaped loop above, which replaces-in-place). The
-                        // actual photo FILES are reclaimed by `WorkoutPhotoStore.sweepOrphans`
-                        // (the daily worker) rather than plumbing a collected-paths list back out
-                        // of this deeply-nested eviction transaction.
-                        database.workoutPhotoDao().deleteForSessions(it)
+                        // SYNC-005 / F-002: photo rows are deliberately KEPT. Eviction only drops the
+                        // local copy of a cloud-backed month; photos are in no month payload, so
+                        // deleting their rows made unuploaded photos unrecoverable and orphaned the
+                        // uploaded ones in Storage. Rows are keyed by session_id with no FK, so they
+                        // reattach when the month re-hydrates with the same session ids, and
+                        // `sweepOrphans` (built from these rows) keeps their files. Pure rule:
+                        // [photoRowsToDeleteOnEviction].
                     }
                 }
                 database.workoutDao().deleteSessionsInLocalDateRange(monthStartYmd, monthEndYmd)
@@ -1786,3 +1768,20 @@ internal fun pushDeletesAllowed(
  * [com.daybook.app.data.RangeImportNonDestructiveTest].
  */
 internal fun monthLocalDateRange(monthKey: String): Pair<String, String> = "$monthKey-01" to "$monthKey-31"
+
+/**
+ * F-003 Phase A: additive definitions merge. With [preserveLocal] nothing local is pruned or
+ * replaced and only ids the device has never seen are inserted; otherwise the remote set is
+ * authoritative (upsert all remote, prune the rest). Returns (idsToInsertOrUpsert, idsToPrune).
+ * Pure — DefinitionsAdditiveMergeTest.
+ */
+internal fun mergeDefinitionIds(
+    localIds: Set<String>,
+    remoteIds: Set<String>,
+    preserveLocal: Boolean
+): Pair<Set<String>, Set<String>> =
+    if (preserveLocal) (remoteIds - localIds) to emptySet()
+    else defsDelta(localIds, remoteIds)
+
+/** F-002: eviction never deletes workout photo rows (rows reattach on re-hydrate). Pure guard. */
+internal fun photoRowsToDeleteOnEviction(@Suppress("UNUSED_PARAMETER") sessionIds: List<String>): List<String> = emptyList()

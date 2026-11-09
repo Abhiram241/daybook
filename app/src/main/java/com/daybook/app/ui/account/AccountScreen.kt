@@ -159,7 +159,7 @@ private fun SignedInAccount(
         // v0.5.3 Phase 5 (§5.17) — the deliberate weight difference: "Sign out" is a GhostButton
         // (reversible), "Delete account" a Danger TextLink inside the danger box (irreversible).
         Spacer(Modifier.height(Spacing.sectionGap))
-        GhostButton(text = "Sign out", onClick = { vm.signOut() }, enabled = !form.busy, modifier = Modifier.fillMaxWidth())
+        GhostButton(text = if (form.signOutNeedsForce) "Sign out anyway" else "Sign out", onClick = { vm.signOut(force = form.signOutNeedsForce) }, enabled = !form.busy, modifier = Modifier.fillMaxWidth())
 
         Spacer(Modifier.height(Spacing.listGap))
         // v0.5.3 Phase 5 (§5.17 / backlog #32) — SoftCard with a Danger-tinted border, not a

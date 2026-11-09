@@ -14,6 +14,7 @@ import com.daybook.app.data.auth.awaitCompat
 import com.daybook.app.data.backup.DaybookBackup
 import com.daybook.app.data.backup.Definitions
 import com.daybook.app.data.local.AppDatabase
+import com.daybook.app.data.local.DataTables
 import com.daybook.app.util.work.SyncFlushWorker
 import com.daybook.app.util.work.WorkoutPhotoUploadWorker
 import com.google.firebase.firestore.Blob
@@ -24,12 +25,16 @@ import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.WriteBatch
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -163,7 +168,33 @@ class CloudSyncRepository @Inject constructor(
     @Volatile private var currentUid: String? = null
     /** True while a D2 prompt is unanswered — sync stays paused for the session. */
     @Volatile private var conflictPaused = false
+    /** F-001/F-009: true from [beginAccountDelete] until the auth sign-out it causes is consumed
+     *  (success) or [endAccountDelete] reports failure. Suppresses the sign-out wipe and keeps sync paused. */
+    @Volatile private var accountDeleteInProgress = false
+    @Volatile private var defsTooLargeReported = false
     private var started = false
+
+    /** SY-09: listener apply jobs, cancelled by [teardown] so none outlives its account. */
+    private val listenerJobs: MutableSet<Job> = Collections.synchronizedSet(mutableSetOf<Job>())
+    private fun launchListenerJob(block: suspend () -> Unit) {
+        val j = scope.launch { block() }
+        listenerJobs += j
+        j.invokeOnCompletion { listenerJobs -= j }
+    }
+
+    fun beginAccountDelete() { accountDeleteInProgress = true }
+
+    /** Remote doc is gone but the auth delete did not finish: keep sync paused, stop suppressing the wipe. */
+    fun endAccountDeleteKeepPause() { accountDeleteInProgress = false }
+
+    /** F-009: on failure/abort lift the pause and resync; on success the pause stays until sign-out lands. */
+    fun endAccountDelete(success: Boolean) {
+        if (!success) {
+            accountDeleteInProgress = false
+            conflictPaused = false
+            requestResync()
+        }
+    }
 
     // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 11 (S-6): the "fourth echo guard" (`hydrating`, an
     // AtomicInteger raised around every hydration/eviction Room write, checked by the tracker
@@ -272,20 +303,24 @@ class CloudSyncRepository @Inject constructor(
                 // `AuthState.Loading` (never emitted after SignedIn in practice, but guard anyway)
                 // must NOT wipe — it would erase a solo user's data on nothing.
                 val genuineSignOut = st is AuthState.SignedOut
-                // Audit finding #11 fix: an edit inside the 45s debounce window, or made offline
-                // just before this, previously had `pendingPush` silently discarded by the wipe
-                // below with no attempt to save it. Best-effort + bounded: this must never make
-                // sign-out visibly hang, so a slow/offline attempt just times out (the edit is lost
-                // exactly as before), but a normal, connected sign-out now has a real chance to save
-                // it first. Must run BEFORE teardown() — doPush needs currentUid, which teardown
-                // clears — and before the wipe, which would otherwise race it.
-                if (genuineSignOut && syncState.pendingPush) {
+                val deleting = accountDeleteInProgress
+                val wipe = shouldWipeLocalOnAuthSignOut(genuineSignOut, deleting)
+                // Audit finding #11 fix: best-effort bounded flush of an edit inside the debounce
+                // window. (AccountViewModel.signOut now flushes BEFORE auth.signOut, while the token
+                // is valid; this one still covers token revocation.) Not for an account delete.
+                if (wipe && syncState.pendingPush) {
                     withTimeoutOrNull(SIGN_OUT_FLUSH_TIMEOUT_MILLIS) {
                         runCatching { pushMutex.withLock { doPush(force = false) } }
                     }
+                    // SY-16: edits still unpushed -> keep a restorable copy before the wipe.
+                    if (syncState.pendingPush) writeSignOutRecoveryBackup()
                 }
-                teardown()
-                if (genuineSignOut) wipeLocalForSignOut() else syncState.clearForSignOut()
+                // SY-09: teardown + wipe under the push mutex so no push/apply interleaves with it.
+                pushMutex.withLock {
+                    teardown()
+                    if (wipe) wipeAllLocalDataLocked() else syncState.clearForSignOut()
+                }
+                if (deleting) accountDeleteInProgress = false
             }
             _status.value = SyncStatus.Disabled
             return
@@ -293,6 +328,7 @@ class CloudSyncRepository @Inject constructor(
         if (signedIn.uid == currentUid) return
         currentUid = signedIn.uid
         conflictPaused = false
+        accountDeleteInProgress = false
         _conflict.value = null
         hydrationAttempted.clear()
         attachTracker()
@@ -324,6 +360,10 @@ class CloudSyncRepository @Inject constructor(
      * `scheduler.cancelAllReminders()`, and `syncState.reset()` — deleted outright in this phase.
      */
     suspend fun wipeAllLocalData() {
+        pushMutex.withLock { wipeAllLocalDataLocked() }
+    }
+
+    private suspend fun wipeAllLocalDataLocked() {
         runCatching { scheduler.cancelAllReminders() }
         // Audit finding #8: collected BEFORE the transaction (matches WorkoutPhotoStore.deleteFiles'
         // own documented contract — file I/O has no business holding a database write lock) so the
@@ -332,35 +372,8 @@ class CloudSyncRepository @Inject constructor(
             database.workoutPhotoDao().getAll().map { it.filePath }
         }.getOrDefault(emptyList())
         database.withTransaction {
-            database.habitEventDao().deleteAll()
-            database.foodMedEventDao().deleteAll()
-            database.habitOccurrenceDao().deleteAll()
-            database.foodMedOccurrenceDao().deleteAll()
-            database.habitDao().deleteAll()
-            database.foodMedTaskDao().deleteAll()
-            database.customCategoryDao().deleteAll()
-            database.customPromptDao().deleteAll()
-            // AI_CHAT_PROMPT_EXCLUSIONS_HEALTH_CARDS_PLAN.md §2.2 — exclusions point at one
-            // account's habits/entries; a second account signing in on this device must not
-            // inherit them.
-            database.aiExclusionDao().deleteAll()
-            // Hydration habit — one account's water log must not carry into another's.
-            database.hydrationDao().deleteAll()
-            // Audit finding #8 fix — these were never wiped, so a second account signing in on the
-            // same device inherited the first account's Beast Mode (workout/Health Connect) data
-            // and AI report summaries, and doPush later re-uploaded them into the new account's own
-            // cloud months the moment it had ANY habit of its own.
-            database.workoutDao().deleteAllSets()
-            database.workoutDao().deleteAllExercises()
-            database.workoutDao().deleteAllSessions()
-            database.workoutPhotoDao().deleteAll()
-            database.routineDao().deleteAllRoutineExercises()
-            database.routineDao().deleteAllRoutines()
-            database.exerciseDao().deleteAll()
-            database.healthDao().deleteAllSessions()
-            database.healthDao().deleteAllDays()
-            database.healthDao().deleteAllWeightReadings()
-            database.dailyReportAiSummaryDao().deleteAll()
+            // ROOM-06: the table list lives in DataTables (SIGN_OUT_WIPE).
+            DataTables.clear(database, DataTables.Scope.SIGN_OUT_WIPE)
         }
         // Outside the transaction, matching deleteFiles' own contract (see photoPaths above).
         runCatching { workoutPhotoStore.deleteFiles(photoPaths) }
@@ -385,10 +398,43 @@ class CloudSyncRepository @Inject constructor(
             settingsRepository.setOnboardingCompleted(false)
             profilePhotoStore.clear()
         }.onFailure { Log.w(TAG, "wipeAllLocalData: identity reset failed", it) }
+        // SY-11 / F-012: synced AI columns point at one account; reset to AppSettings defaults.
+        // F-004(a): the Hydration task rows are gone, so drop the enabled flag + task id too.
+        runCatching {
+            settingsRepository.setAiMetaPrompt("")
+            settingsRepository.setAiChatMetaPrompt("")
+            settingsRepository.setAiReportCategories("WORKOUT,HEALTH,INTAKE,TODO")
+            settingsRepository.setAiChatCategories("WORKOUT,HEALTH,INTAKE,TODO")
+            settingsRepository.setChatRange("", "")
+            settingsRepository.setHealthHiddenCards("")
+            settingsRepository.setHydrationEnabled(false)
+            settingsRepository.setHydrationTaskId(null)
+        }.onFailure { Log.w(TAG, "wipeAllLocalData: AI/hydration settings reset failed", it) }
+        // F-068: shared export files hold the previous account's data; remove them.
+        purgeExportsCacheLocal()
+        // F-068: Firestore's on-disk cache holds the previous account's docs. It can only be cleared
+        // while the client is not started, so flag it for the next cold start (see handoff) and try now.
+        runCatching { java.io.File(context.noBackupFilesDir, FIRESTORE_CLEAR_FLAG).writeText("1") }
+        runCatching { firestore.clearPersistence() }   // no-op (fails) while running; best effort
         Log.i(TAG, "wipeAllLocalData: all local data cleared, alarms cancelled, sync state reset")
     }
 
-    private suspend fun wipeLocalForSignOut() = wipeAllLocalData()
+    /** F-067b/F-068 stand-in for StorageUtils.purgeExportsCache (security plan owns that file). */
+    private fun purgeExportsCacheLocal() {
+        runCatching {
+            java.io.File(context.cacheDir, "exports").listFiles()?.forEach { it.delete() }
+        }
+    }
+
+    /** SY-16: restorable JSON of the unsynced state, in no_backup, before a sign-out wipe discards it. */
+    private suspend fun writeSignOutRecoveryBackup() {
+        runCatching {
+            val json = exportImport.exportAllData()
+            java.io.File(context.noBackupFilesDir, RECOVERY_FILE).writeText(json)
+            Log.w(TAG, "sign-out with unsynced edits: recovery copy written")
+        }.onFailure { Log.w(TAG, "recovery backup failed", it) }
+    }
+
 
     private fun teardown() {
         parentReg?.remove(); parentReg = null
@@ -399,6 +445,8 @@ class CloudSyncRepository @Inject constructor(
         conflictPaused = false
         _conflict.value = null
         hydrationAttempted.clear()
+        synchronized(listenerJobs) { listenerJobs.toList() }.forEach { it.cancel() }
+        listenerJobs.clear()
     }
 
     private fun attachTracker() {
@@ -453,7 +501,10 @@ class CloudSyncRepository @Inject constructor(
             _status.value = SyncStatus.Error(t?.message)
             return
         }
-        val localEmpty = isLocalEmpty()
+        // SYNC-006 / F-004: bootstrap's emptiness check ignores the auto-seeded Hydration task, which
+        // is re-created on every launch (even right after a sign-out wipe).
+        val localEmpty = isLocalEmpty(ignoreSeededHydration = true)
+        val localOnlySystemData = localEmpty && !isLocalEmpty(ignoreSeededHydration = false)
 
         val parent = fetchDoc(docRef(uid))
         val remoteExists = parent?.exists() == true && parent.get(F_DEFINITIONS) is Blob
@@ -489,12 +540,12 @@ class CloudSyncRepository @Inject constructor(
         // in the sign-out -> wipe window). Refuse to PUSH_LOCAL another account's resident data
         // into this one; force the conflict prompt instead.
         if (refusePushLocalForForeignUid(syncState.lastSyncedUid, uid, localEmpty)) {
-            Log.w(TAG, "resident data belongs to ${syncState.lastSyncedUid}, signing into $uid — refusing PUSH_LOCAL")
+            Log.w(TAG, "resident data belongs to a different account — refusing PUSH_LOCAL")
             raiseConflict(uid, parent, localBackup, remoteMonthHashes)
             return
         }
 
-        when (SyncLogic.decideBootstrap(localEmpty, remoteExists, hashesEqual, promptShown)) {
+        when (SyncLogic.decideBootstrap(localEmpty, remoteExists, hashesEqual, promptShown, localOnlySystemData)) {
             SyncLogic.BootstrapAction.ATTACH_ONLY -> {
                 if (remoteExists) {
                     syncState.definitionsHash = parent?.getString(F_DEFS_HASH)
@@ -615,6 +666,24 @@ class CloudSyncRepository @Inject constructor(
         // v0.5.3 Phase 3 (finding 19 / S16): surface the pause, don't fall through silently to a
         // stale Idle. Covers both a dismissed D2 conflict and an in-flight deleteRemoteDoc.
         if (conflictPaused) { _status.value = SyncStatus.Paused; return }
+        val pushUid = uid
+        // F-003 Phase A (SYNC-001): the parent doc is written whole, so merge another device's newer
+        // definitions in first. Forced pushes ("replace the cloud") skip this; unreachable (null) proceeds.
+        if (!force && prefetched == null) {
+            val remoteParent = fetchDocServer(docRef(uid))
+            if (remoteParent != null && remoteParent.exists() &&
+                (remoteParent.getLong(F_REV) ?: 0L) > syncState.lastKnownRevision &&
+                remoteParent.getString(F_DEVICE) != syncState.deviceId &&
+                shouldApplyForUid(pushUid, currentUid)
+            ) {
+                val prevPending = syncState.pendingPush
+                syncState.pendingPush = true   // makes applyRemoteParent merge additively
+                val applied = runCatching { applyRemoteParent(remoteParent) }
+                    .onFailure { Log.w(TAG, "doPush: pre-push merge of newer remote definitions failed", it) }
+                    .getOrDefault(false)
+                if (!applied) syncState.pendingPush = prevPending
+            }
+        }
         // v0.5.3 Phase 1 (S10): snapshot the dirty counter BEFORE the export. If a tracked user
         // edit lands between here and the commit, `dirtyCounter` moves and we must not clear
         // `pendingPush` — the debounced re-emit will push the newer edit.
@@ -660,6 +729,12 @@ class CloudSyncRepository @Inject constructor(
         // Either kind of parent-doc-affecting change forces the same full `parentData()` write —
         // there's only one parent doc, so a plain field `update()` can't selectively skip one half.
         val fullParentWrite = defsChanged || aiChanged
+        // FB-fas-1: an oversized definitions blob must never be written (it would exceed the rules'
+        // 1 MiB cap and fail the whole batch); months still push.
+        val defsTooLarge = fullParentWrite && !definitionsFitsParent(
+            PayloadCodec.gzipString(MonthPartitioner.encodeDefinitionsJson(backup.definitions)).size
+        )
+        val parentWrite = fullParentWrite && !defsTooLarge
 
         if (!fullParentWrite && changed.isEmpty()) {
             if (shouldClearPending(seenDirty, dirtyCounter.get())) syncState.pendingPush = false
@@ -717,7 +792,7 @@ class CloudSyncRepository @Inject constructor(
             )
             val batches = ArrayList<WriteBatch>()
             if (groups.isEmpty()) {
-                if (fullParentWrite) {
+                if (parentWrite) {
                     firestore.batch()
                         .also { it.set(docRef(uid), parentData(backup.definitions, defsHash, aiSettings, aiHash, rev, projectedHashes)) }
                         .let { batches += it }
@@ -726,19 +801,20 @@ class CloudSyncRepository @Inject constructor(
                 groups.forEachIndexed { index, group ->
                     val batch = firestore.batch()
                     if (index == 0) {
-                        if (fullParentWrite) {
+                        if (parentWrite) {
                             batch.set(docRef(uid), parentData(backup.definitions, defsHash, aiSettings, aiHash, rev, projectedHashes))
-                        } else {
+                        } else if (!defsTooLarge) {
                             // v0.5.3 Phase 2 (S1): a pure-history push still refreshes the parent's
-                            // month-hash summary (one extra doc write) so the cold-start read stays a
-                            // single document. `update` leaves `definitions` / `formatVersion` alone.
-                            batch.update(
+                            // month-hash summary. SY-17: set(merge) not update(): update() fails
+                            // NOT_FOUND when the parent doc does not exist yet.
+                            batch.set(
                                 docRef(uid),
                                 mapOf(
                                     F_MONTH_HASHES to projectedHashes,
                                     F_REV to rev,
                                     F_UPDATED to FieldValue.serverTimestamp()
-                                )
+                                ),
+                                SetOptions.merge()
                             )
                         }
                     }
@@ -789,8 +865,10 @@ class CloudSyncRepository @Inject constructor(
                 return
             }
 
-            if (defsChanged) syncState.definitionsHash = defsHash
-            if (aiChanged) syncState.aiSettingsHash = aiHash
+            // SY-09: the account may have changed while the commit was in flight.
+            if (!shouldApplyForUid(pushUid, currentUid)) return
+            if (defsChanged && !defsTooLarge) syncState.definitionsHash = defsHash
+            if (aiChanged && !defsTooLarge) syncState.aiSettingsHash = aiHash
             val pushedMonths = writes.mapTo(HashSet()) { it.month }
             val newHashes = syncState.monthHashes.toMutableMap()
             for (month in changed) {
@@ -814,7 +892,13 @@ class CloudSyncRepository @Inject constructor(
             Log.i(TAG, "pushed ${pushedMonths.size} month doc(s)${if (defsChanged) " + parent" else ""} rev=$rev")
             // v0.5.3 Phase 1 (S3): eviction is OFF the push path now — it runs in [runMaintenance]
             // (daily worker) and [onAppStop].
-            if (sawOversized) {
+            if (defsTooLarge) {
+                if (!defsTooLargeReported) {
+                    defsTooLargeReported = true
+                    com.daybook.app.util.recordUnhandledException(IllegalStateException("definitions over sync size cap"))
+                }
+                _status.value = SyncStatus.Error("Your habit/definition data is too large to sync")
+            } else if (sawOversized) {
                 _status.value = SyncStatus.Error(
                     "A month is too large to sync (over 1 MB). Trim a long entry."
                 )
@@ -901,16 +985,27 @@ class CloudSyncRepository @Inject constructor(
         // one an in-flight date-range export is depending on (exportRangePins — Phase 6 / D2), or
         // one the Health tab is actively showing (healthTabPinnedMonths — R-1 fix,
         // HEALTH_RANGE_TAB_AND_SYNC_AUDIT_2026-09-20.md).
-        val evictable = curHashes.keys.filter {
+        val candidates = curHashes.keys.filter {
             it !in recent && it !in pinnedMonths && it !in exportRangePins && it !in healthTabPinnedMonths &&
                 known[it] == curHashes[it]
         }
-        if (evictable.isEmpty()) return
-        for (month in evictable) {
+        if (candidates.isEmpty()) return
+        // SY-14: caller holds pushMutex. Re-export just before evicting and require the hash to still
+        // match the cloud and no edit to have landed meanwhile.
+        val seenDirty = dirtyCounter.get()
+        val fresh = runCatching {
+            MonthPartitioner.hashes(MonthPartitioner.partition(exportImport.exportBackup().days))
+        }.getOrNull() ?: return
+        val evictable = ArrayList<String>()
+        for (month in candidates) {
+            if (!canEvict(known[month], fresh[month], syncState.pendingPush, dirtyCounter.get() != seenDirty)) continue
+            // SY-15 / F-048: events of an evicted month are dropped with it by design (cloud holds them).
             if (exportImport.evictMonth(month)) {
                 Log.i(TAG, "evicted month $month (hash matches cloud)")
+                evictable += month
             }
         }
+        if (evictable.isEmpty()) return
         syncState.hydratedMonths = syncState.hydratedMonths - evictable.toSet()
         // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 11 (S-7): `monthHashes` fed S-1/Phase 4's bug by
         // growing unboundedly — every month ever pushed, never pruned on eviction. Prune it here
@@ -1036,20 +1131,37 @@ class CloudSyncRepository @Inject constructor(
      * its cloud document is deleted — the audit's S5. Called by `SettingsViewModel` after both the
      * full and the range import paths.
      */
-    fun onLocalDataReplaced(coveredMonths: Set<String>) {
-        // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 14 (S-13, Low): UNION with the existing
-        // hydratedMonths, not a replace. Replacing narrowed the resident set to exactly the
-        // imported file's months — a month that was resident BEFORE the import (its Room rows are
-        // still physically present; a range-file import never touches months outside its own
-        // range) but absent from `coveredMonths` would then read as "not resident," which is a
-        // false signal to `doPush`'s `changedMonths` diff (its caller contract requires `known` to
-        // be exactly the resident set — see MonthPartitioner.changedMonths' KDoc) that can cause a
-        // spurious cloud-month deletion for data that's still right here. Simpler and strictly
-        // safer than narrowing: this device's residency can only grow via an import, never shrink.
-        val resident = syncState.hydratedMonths + coveredMonths + MonthPartitioner.recentMonths()
+    fun onLocalDataReplaced(coveredMonths: Set<String>, fullReplace: Boolean = false) {
+        // SY-06: a FULL replace (importAllData) wiped every month, so only what the file covered (plus
+        // the recent window) is resident; stale monthHashes for uncovered recent months are dropped
+        // so the listener re-applies them. A range import only ever grows residency (S-13 union).
+        val recent = MonthPartitioner.recentMonths()
+        val resident = hydratedAfterImport(syncState.hydratedMonths, coveredMonths, recent, fullReplace)
         syncState.hydratedMonths = resident
-        syncState.monthHashes = syncState.monthHashes.filterKeys { it in resident }
-        Log.i(TAG, "onLocalDataReplaced: hydratedMonths unioned to ${resident.sorted()}")
+        val dropHashes = if (fullReplace) recent - coveredMonths else emptySet()
+        syncState.monthHashes = syncState.monthHashes.filterKeys { it in resident && it !in dropHashes }
+        Log.i(TAG, "onLocalDataReplaced(fullReplace=$fullReplace): hydratedMonths now ${resident.sorted()}")
+    }
+
+    /** F-031: import bookkeeping that must survive the caller's scope being cancelled mid-way. */
+    suspend fun finishImport(coveredMonths: Set<String>, fullReplace: Boolean) {
+        withContext(NonCancellable) {
+            runCatching { onLocalDataReplaced(coveredMonths, fullReplace) }
+            runCatching { scheduler.syncAll() }
+        }
+    }
+
+    /**
+     * F-011 / SY-12: hydrate every month the cloud holds (all-or-nothing, like [hydrateRange]) so a
+     * "share latest export" file is complete. Caller must call [endRangeExport] in a `finally`.
+     */
+    suspend fun hydrateAll(onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }): HydrateResult {
+        val uid = currentUid ?: return HydrateResult.NoAccount
+        val parent = fetchDocServer(docRef(uid)) ?: return HydrateResult.Offline("cloud")
+        val keys = (parentMonthHashesField(parent)?.keys.orEmpty() + syncState.hydratedMonths).sorted()
+        if (keys.isEmpty()) return HydrateResult.Ok
+        val end = maxOf(keys.last(), java.time.YearMonth.now().toString())
+        return hydrateRange(keys.first(), end, onProgress)
     }
 
     // ------------------------------------------------------------------ pull / listeners
@@ -1058,17 +1170,19 @@ class CloudSyncRepository @Inject constructor(
         parentReg?.remove()
         monthsReg?.remove()
 
+        val listenerUid = uid
         parentReg = docRef(uid).addSnapshotListener { snap, err ->
             if (err != null) { Log.w(TAG, "parent snapshot error", err); return@addSnapshotListener }
             if (snap == null || !snap.exists()) return@addSnapshotListener
-            if (!shouldApplyParent(snap)) return@addSnapshotListener
             // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 0b — every other scope.launch in this file is
             // runCatching-wrapped; this one wasn't, and it goes live the moment auth flips to
             // SignedIn (i.e. "after login"), making it the single most structurally-plausible
             // candidate for the unreproduced post-login crash report.
-            scope.launch {
+            launchListenerJob {
                 runCatching {
                     pushMutex.withLock {
+                        // SY-09/F-003: re-validate under the lock against current state and account.
+                        if (!shouldApplyForUid(listenerUid, currentUid) || !shouldApplyParent(snap)) return@withLock
                         if (applyRemoteParent(snap)) { requestResync(); markIdle() }
                     }
                 }.onFailure { Log.e(TAG, "parent listener apply failed", it); com.daybook.app.util.recordUnhandledException(it) }
@@ -1109,12 +1223,12 @@ class CloudSyncRepository @Inject constructor(
                 // runs the moment the user navigates into that month. Applying it here instead
                 // would silently undo eviction and defeat the point of partitioning.
                 if (doc.id !in syncState.hydratedMonths + MonthPartitioner.recentMonths()) return@forEach
-                if (!shouldApplyMonthDoc(doc)) return@forEach
                 // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 0b — same rationale as attachSnapshotListeners'
                 // parent listener above: this was the other unguarded scope.launch in the file.
-                scope.launch {
+                launchListenerJob {
                     runCatching {
                         pushMutex.withLock {
+                            if (!shouldApplyForUid(uid, currentUid) || !shouldApplyMonthDoc(doc)) return@withLock
                             if (applyRemoteMonth(doc.id, doc)) {
                                 requestResync()   // v0.5.3 Phase 3 (A10 partial)
                                 markIdle()
@@ -1210,7 +1324,10 @@ class CloudSyncRepository @Inject constructor(
         // custom AI settings/exclusions with zero habits (a brand-new sign-in that hasn't created
         // anything yet), and this is logically independent of whether the definitions blob itself
         // is present/non-empty.
-        val aiApplied = applyRemoteAiSettings(snap)
+        // F-003 Phase A: unpushed local edits must not be overwritten by (or pruned against) the
+        // remote set; apply additively and let the follow-up push carry the merged result.
+        val preserveLocal = syncState.pendingPush
+        val aiApplied = if (preserveLocal) false else applyRemoteAiSettings(snap)
         val blob = snap.get(F_DEFINITIONS) as? Blob ?: return aiApplied
         val defs = runCatching {
             MonthPartitioner.decodeDefinitionsJson(PayloadCodec.gunzipToString(blob.toBytes()))
@@ -1221,7 +1338,7 @@ class CloudSyncRepository @Inject constructor(
         }
         _status.value = SyncStatus.Syncing
         val dirtyBefore = dirtyCounter.get()
-        val result = exportImport.applyRemoteDefinitions(defs)
+        val result = exportImport.applyRemoteDefinitions(defs, preserveLocal = preserveLocal)
         if (!result.success) {
             Log.w(TAG, "remote definitions import rejected: ${result.message}")
             _status.value = SyncStatus.Error("Couldn't apply cloud data")
@@ -1233,7 +1350,11 @@ class CloudSyncRepository @Inject constructor(
         val reexport = runCatching { exportImport.exportBackup() }.getOrNull()
         val appliedHash = ContentHash.ofDefinitions(defs)
         val reHash = reexport?.definitions?.let { ContentHash.ofDefinitions(it) }
-        syncState.definitionsHash = reHash ?: snap.getString(F_DEFS_HASH)
+        // An additive apply leaves local != remote by design; null the stored hash so doPush
+        // re-sends the merged set (remote edits to existing ids are ignored while pending: Phase A).
+        syncState.definitionsHash =
+            if (preserveLocal && reHash != null && shouldRearmPendingAfterImport(appliedHash, reHash)) null
+            else reHash ?: snap.getString(F_DEFS_HASH)
         syncState.lastKnownRevision = maxOf(syncState.lastKnownRevision, snap.getLong(F_REV) ?: 0L)
         // v0.5.3 Phase 1 (S4): do NOT blanket-clear pendingPush. Only clear it when nothing else is
         // outstanding — a local/remote definitions divergence, or a user edit that landed during
@@ -1565,6 +1686,20 @@ class CloudSyncRepository @Inject constructor(
             currentUid != null
         } ?: false
 
+    /**
+     * SY-07: flush unpushed edits while still signed in (call BEFORE auth.signOut()). Bounded; true
+     * when nothing remains unpushed.
+     */
+    suspend fun flushBeforeSignOut(): Boolean {
+        if (!syncState.pendingPush || currentUid == null) return true
+        withTimeoutOrNull(SIGN_OUT_FLUSH_TIMEOUT_MILLIS) {
+            runCatching { pushMutex.withLock { doPush(force = false) } }
+        }
+        return !syncState.pendingPush
+    }
+
+    fun hasUnsyncedEdits(): Boolean = syncState.pendingPush
+
     /** Called by [SyncFlushWorker]. */
     suspend fun flushPendingPush(): Boolean {
         when (flushOutcome(syncState.pendingPush, currentUid != null)) {
@@ -1607,10 +1742,12 @@ class CloudSyncRepository @Inject constructor(
      */
     suspend fun deleteRemoteDoc(): Boolean {
         val uid = currentUid ?: return false
+        accountDeleteInProgress = true
         conflictPaused = true
         _status.value = SyncStatus.Paused
-        return try {
-            runCatching {
+        var ok = false
+        try {
+            ok = runCatching {
                 val months = monthsRef(uid).get(Source.SERVER).awaitCompat().documents
                 months.map { it.reference }.chunked(BATCH_CHUNK).forEach { chunk ->
                     val batch = firestore.batch()
@@ -1620,14 +1757,13 @@ class CloudSyncRepository @Inject constructor(
                 docRef(uid).delete().awaitCompat()
             }.onFailure { Log.w(TAG, "deleteRemoteDoc failed", it); com.daybook.app.util.recordUnhandledException(it) }.isSuccess
         } finally {
-            // Audit finding #17 fix — a Firestore parent-doc delete above never touches Storage;
-            // without this, every deleted account's workout photos were orphaned in Storage
-            // forever. Best-effort (deleteAllCloudPhotos never throws) — must not affect whether
-            // this function itself reports success, since the Firestore deletion above is the
-            // part that actually matters for "can this uid's data still be read".
+            // Audit finding #17: Storage photos are not covered by a Firestore delete. Best-effort.
             runCatching { workoutPhotoCloudSync.deleteAllCloudPhotos(uid) }
-            conflictPaused = false
+            // SY-10 / F-009: on success the pause STAYS (the uid is going away; sign-in resets it).
+            // Only a failed delete unpauses, so a concurrent push cannot recreate docs under the uid.
+            if (!ok) { conflictPaused = false; accountDeleteInProgress = false }
         }
+        return ok
     }
 
     // ------------------------------------------------------------------ helpers
@@ -1690,9 +1826,10 @@ class CloudSyncRepository @Inject constructor(
     // (before the #5 fix above) drove the retry-storm bug on top of it. Workout sessions and
     // Health Connect data are exactly as real as a habit for this purpose — `DATA_TABLES` already
     // syncs both — so they must count here too.
-    private suspend fun isLocalEmpty(): Boolean =
+    private suspend fun isLocalEmpty(ignoreSeededHydration: Boolean = false): Boolean =
         database.habitDao().observeAllHabits().first().isEmpty() &&
-            database.foodMedTaskDao().observeAllTasks().first().isEmpty() &&
+            database.foodMedTaskDao().observeAllTasks().first()
+                .none { taskCountsAsUserData(it.type, ignoreSeededHydration) } &&
             database.workoutDao().getAllSessions().isEmpty() &&
             database.healthDao().getAllDays().isEmpty()
 
@@ -1754,6 +1891,8 @@ class CloudSyncRepository @Inject constructor(
         /** 3 = the month-partitioned layout. 2 was v0.5's single blob, which is discarded. */
         const val FORMAT_VERSION = 3L
         const val COLL_MONTHS = "months"
+        const val RECOVERY_FILE = "last_signout_backup.json"
+        const val FIRESTORE_CLEAR_FLAG = "firestore_clear_pending"
 
         // The data tables that feed the v2 backup format — NOT "app_settings" (accent/font/photo/
         // name aren't in the format, so a settings write must not cost a cloud round trip).
@@ -1773,36 +1912,8 @@ class CloudSyncRepository @Inject constructor(
         // TRIPWIRE: DataTablesSyncTest asserts every entry below still exists in AppDatabase's live
         // entity list. Keep it green when you edit this array — it's what would have caught the
         // journal_questions incident above before it shipped.
-        val DATA_TABLES = arrayOf(
-            "habits", "habit_occurrences", "habit_events",
-            "food_med_tasks", "food_med_occurrences", "food_med_events",
-            "custom_categories", "custom_prompts",
-            // A4 (R12, §4.1): Round A (workout mode). No test catches a forgotten entry here in
-            // THIS direction — DataTablesSyncTest only catches a STALE one — so this is a manual
-            // step every round must not skip.
-            "exercises", "workout_sessions", "workout_exercises", "workout_sets",
-            "workout_routines", "workout_routine_exercises",
-            // B5 (§7.5.0): Round B (Health Connect). Same manual-step caveat as the Round A entries
-            // above — DataTablesSyncTest will NOT catch a forgotten entry here.
-            "health_days", "health_sessions",
-            // HEALTH_VITALS_RICHNESS_PLAN.md §5 — same manual-step caveat as above.
-            "health_weight_readings",
-            // DAILY_REPORT_PLAN.md §3.6 — syncs like normal Daybook data (decision 3). Same
-            // manual-step caveat as the Round A/B entries above.
-            "daily_report_ai_summaries",
-            // User request (Firestore sync for AI meta-prompts + privacy settings) — `app_settings`
-            // carries plenty of OTHER still-device-local columns (accent, font, nav tabs, app
-            // lock, …) alongside the now-synced AI ones; including the whole table here means a
-            // purely cosmetic settings tweak also wakes the push loop, which `doPush`'s own
-            // `aiChanged`/`defsChanged` hash gates then find nothing to do for — a harmless wasted
-            // wake, not a correctness bug, and the only way a Room `InvalidationTracker` can
-            // distinguish "did something in this table change" (there's no per-column granularity).
-            // `ai_exclusions` (the Hide-from-AI lists) has no other device-local content at all.
-            "app_settings", "ai_exclusions",
-            // Hydration habit (DB v31) — per-day amounts travel in the month docs
-            // (`DayEntry.hydrationMl`). Same manual-step caveat as above.
-            "hydration_days"
-        )
+        // ROOM-06: single source of truth is DataTables (DataTablesRegistryTest guards it).
+        val DATA_TABLES: Array<String> = DataTables.observedNames
 
         // Parent doc.
         const val F_DEFINITIONS = "definitions"

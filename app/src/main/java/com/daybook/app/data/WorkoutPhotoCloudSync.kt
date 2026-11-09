@@ -11,6 +11,9 @@ import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Firebase Storage backup round (2026-09-20) — uploads each locally-downscaled workout session
@@ -50,8 +53,14 @@ class WorkoutPhotoCloudSync @Inject constructor(
      *  `WorkoutPhotoUploadWorker`'s sweep. Uploads every currently-pending photo; a per-photo
      *  failure (offline, denied, etc.) just leaves that row pending for the next attempt — never
      *  throws out of this function. */
-    suspend fun uploadPending(): UploadPendingOutcome {
-        val uid = (auth.state.first { it !is AuthState.Loading } as? AuthState.SignedIn)?.uid
+    private val uploadMutex = Mutex()
+
+    suspend fun uploadPending(): UploadPendingOutcome = uploadMutex.withLock { uploadPendingLocked() }
+
+    private suspend fun uploadPendingLocked(): UploadPendingOutcome {
+        // F-032: bounded, so a stuck auth state cannot park the worker forever.
+        val state = withTimeoutOrNull(30_000L) { auth.state.first { it !is AuthState.Loading } }
+        val uid = (state as? AuthState.SignedIn)?.uid
             ?: return UploadPendingOutcome.NoAccount
         val pending = database.workoutPhotoDao().getPendingUpload()
         var allSucceeded = true
@@ -61,7 +70,13 @@ class WorkoutPhotoCloudSync @Inject constructor(
             val cloudPath = "users/$uid/workout_photos/${photo.sessionId}/${file.name}"
             val ok = runCatching {
                 storage.reference.child(cloudPath).putFile(Uri.fromFile(file)).awaitCompat()
-                database.workoutPhotoDao().markUploaded(photo.id, cloudPath, System.currentTimeMillis())
+                // F-032: the row may have been deleted while the upload ran; then the blob is an
+                // orphan, remove it (best effort) instead of marking a vanished row uploaded.
+                if (database.workoutPhotoDao().getById(photo.id) == null) {
+                    runCatching { storage.reference.child(cloudPath).delete().awaitCompat() }
+                } else {
+                    database.workoutPhotoDao().markUploaded(photo.id, cloudPath, System.currentTimeMillis())
+                }
             }.isSuccess
             if (!ok) allSucceeded = false
         }

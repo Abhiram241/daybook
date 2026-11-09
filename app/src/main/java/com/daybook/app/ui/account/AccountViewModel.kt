@@ -15,6 +15,8 @@ import com.daybook.app.data.auth.GoogleAvatarFetcher
 import com.daybook.app.data.sync.CloudSyncRepository
 import com.daybook.app.data.sync.ConflictInfo
 import com.daybook.app.data.sync.SyncStatus
+import com.daybook.app.data.sync.SignOutDecision
+import com.daybook.app.data.sync.signOutDecision
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -30,7 +32,9 @@ import javax.inject.Inject
 
 data class AccountForm(
     val busy: Boolean = false,
-    val message: String? = null
+    val message: String? = null,
+    /** SY-07: a plain sign-out was refused (unsynced edits); the next tap is "Sign out anyway". */
+    val signOutNeedsForce: Boolean = false
 )
 
 @HiltViewModel
@@ -149,7 +153,23 @@ class AccountViewModel @Inject constructor(
      * [CloudSyncRepository.wipeLocalForSignOut], reached via `AuthState.SignedOut` in
      * `onAuthState`, so token-revocation sign-out is covered by the same one path.
      */
-    fun signOut() = safeLaunch { authRepository.signOut() }
+    fun signOut(force: Boolean = false) = safeLaunch {
+        // SY-07: push pending edits while the token is still valid; once auth.signOut() ran the
+        // in-onAuthState flush can never be authorised. Refuse (unless forced) if edits remain.
+        val flushOk = runCatching { cloudSync.flushBeforeSignOut() }.getOrDefault(false)
+        if (signOutDecision(cloudSync.hasUnsyncedEdits(), flushOk, force) == SignOutDecision.REFUSE) {
+            _form.update {
+                it.copy(
+                    message = "Couldn't save your latest changes. Connect and retry, or sign out anyway " +
+                        "(unsaved changes are kept in a recovery file).",
+                    signOutNeedsForce = true
+                )
+            }
+            return@safeLaunch
+        }
+        _form.update { it.copy(signOutNeedsForce = false) }
+        authRepository.signOut()
+    }
 
     /** D-del. Deletes the Firestore doc first, then the user; optional separate local wipe. */
     fun deleteAccount(alsoEraseLocal: Boolean, activityContext: Context) {
@@ -158,8 +178,12 @@ class AccountViewModel @Inject constructor(
             // result and deleted the Auth account regardless — a failed remote delete orphaned the
             // Firestore doc under a UID nobody could ever sign back in as. Now: no remote delete,
             // no Auth delete either.
+            // F-001/F-009: suppress the sign-out wipe the auth delete will trigger; the ViewModel
+            // owns the wipe decision (alsoEraseLocal) below.
+            cloudSync.beginAccountDelete()
             val remoteDeleted = runCatching { cloudSync.deleteRemoteDoc() }.getOrDefault(false)
             if (!remoteDeleted) {
+                cloudSync.endAccountDelete(success = false)
                 _form.update {
                     it.copy(busy = false, message = "Couldn't reach the cloud — connect and try again.")
                 }
@@ -171,6 +195,7 @@ class AccountViewModel @Inject constructor(
                     outcome = authRepository.deleteAccount()
                 }
             }
+            if (outcome != AuthOutcome.Success) cloudSync.endAccountDeleteKeepPause()
             when (val o = outcome) {
                 AuthOutcome.Success -> {
                     // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 11 (S-5): was this ViewModel's own
