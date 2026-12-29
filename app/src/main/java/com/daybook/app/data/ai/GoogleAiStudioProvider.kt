@@ -29,7 +29,7 @@ internal fun buildGenerateRequest(model: String, apiKey: String, body: String): 
 
 internal fun buildListModelsRequest(apiKey: String): Request =
     Request.Builder()
-        .url(GEMINI_BASE_URL)
+        .url("$GEMINI_BASE_URL?pageSize=1000") // default page is 50; Gemini lists more
         .header("x-goog-api-key", apiKey)
         .build()
 
@@ -57,16 +57,19 @@ class GoogleAiStudioProvider(
     private data class GenerateRequest(val contents: List<Content>, val systemInstruction: Content? = null)
 
     @Serializable
-    private data class Candidate(val content: ContentOut? = null)
+    private data class Candidate(val content: ContentOut? = null, val finishReason: String? = null)
 
     @Serializable
     private data class ContentOut(val parts: List<PartOut> = emptyList())
 
     @Serializable
-    private data class PartOut(val text: String? = null)
+    private data class PartOut(val text: String? = null, val thought: Boolean? = null)
 
     @Serializable
-    private data class GenerateResponse(val candidates: List<Candidate> = emptyList())
+    private data class PromptFeedback(val blockReason: String? = null)
+
+    @Serializable
+    private data class GenerateResponse(val candidates: List<Candidate> = emptyList(), val promptFeedback: PromptFeedback? = null)
 
     override suspend fun complete(apiKey: String, model: String, prompt: String): AiResult =
         chat(apiKey, model, listOf(AiChatMessage(AiChatRole.USER, prompt)))
@@ -90,19 +93,34 @@ class GoogleAiStudioProvider(
                         systemInstruction = systemText?.let { Content(parts = listOf(Part(it))) }
                     )
                 )
-                val request = buildGenerateRequest(model, apiKey, body)
+                val cleanModel = model.trim().removePrefix("models/")
+                if (apiKey.isBlank()) return@withContext AiResult.Failure("That key was rejected by $id (no API key saved). Add one in Settings.")
+                if (cleanModel.isBlank()) return@withContext AiResult.Failure("$id didn't recognise that model name (none is set). Pick a model in Settings.")
+                val request = buildGenerateRequest(cleanModel, apiKey.trim(), body)
                 client.newCall(request).await().use { response ->
                     val text = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         return@withContext AiResult.Failure(friendlyHttpError(id, response.code, text))
                     }
                     val parsed = runCatching { json.decodeFromString(GenerateResponse.serializer(), text) }.getOrNull()
-                    val content = parsed?.candidates?.firstOrNull()?.content?.parts?.joinToString("") { it.text.orEmpty() }?.trim()
-                    if (content.isNullOrBlank()) {
-                        Log.e(TAG, "empty/unparseable response, code=${response.code}, length=${text.length}")
-                        AiResult.Failure("$id returned an empty response. Try again in a moment.")
-                    } else {
-                        AiResult.Success(content)
+                    val cand = parsed?.candidates?.firstOrNull()
+                    // Thinking models (2.5 / 3.x) can return reasoning parts flagged `thought`; keep only the answer.
+                    val content = cand?.content?.parts?.filter { it.thought != true }
+                        ?.joinToString("") { it.text.orEmpty() }?.trim()
+                    when {
+                        !content.isNullOrBlank() -> AiResult.Success(content)
+                        parsed?.promptFeedback?.blockReason != null -> {
+                            Log.e(TAG, "blocked: ${parsed.promptFeedback.blockReason}")
+                            AiResult.Failure("$id blocked this request (${parsed.promptFeedback.blockReason}). Reword it and try again.")
+                        }
+                        cand?.finishReason == "SAFETY" || cand?.finishReason == "RECITATION" ->
+                            AiResult.Failure("$id blocked the reply (${cand.finishReason}). Reword it and try again.")
+                        cand?.finishReason == "MAX_TOKENS" ->
+                            AiResult.Failure("$id's reply was cut off before it started. Try a shorter request or another model.")
+                        else -> {
+                            Log.e(TAG, "empty/unparseable response, code=${response.code}, length=${text.length}, finish=${cand?.finishReason}, body=${text.take(300)}")
+                            AiResult.Failure("$id returned an empty response. Try again in a moment.")
+                        }
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {

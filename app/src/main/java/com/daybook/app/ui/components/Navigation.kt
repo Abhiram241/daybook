@@ -6,14 +6,21 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import dev.chrisbanes.haze.haze
+import com.daybook.app.ui.theme.glassSurface
+import com.daybook.app.ui.theme.active
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,10 +54,21 @@ import com.daybook.app.ui.theme.LocalAccent
 import com.daybook.app.ui.theme.LocalReduceMotion
 import com.daybook.app.ui.theme.Motion
 import com.daybook.app.ui.theme.Spacing
+import com.daybook.app.ui.theme.Style
+import com.daybook.app.ui.theme.T
+import com.daybook.app.ui.theme.barSurface
+import com.daybook.app.ui.theme.neonTube
+import com.daybook.app.ui.theme.themedTab
 import kotlinx.coroutines.delay
 
 @Immutable
-data class NavItemSpec(val route: String, val icon: ImageVector, val label: String)
+data class NavItemSpec(
+    val route: String,
+    val icon: ImageVector,
+    val label: String,
+    /** Optional glyph shown while selected (e.g. the bold flavour of [icon]). */
+    val selectedIcon: ImageVector? = null,
+)
 
 internal val NavContentHeight = 62.dp
 
@@ -82,36 +100,93 @@ fun FloatingPillNav(
     hintDotRoutes: Set<String> = emptySet()
 ) {
     val NavShape = AppShapes.nav
+    val beastFlavor = com.daybook.app.ui.icons.LocalIconFlavor.current == com.daybook.app.ui.icons.IconFlavor.Bold
     val accent = LocalAccent.current
     // Hoisted: DaybookColors.* are @Composable getters and can't be read inside drawBehind's
     // DrawScope lambda.
-    val hairlineColor = DaybookColors.Hairline
+    val hairlineColor = T.divider
+    val st = T.style
+    val floating = st.floatingBar
+    val pillShape = AppShapes.navPill
+    // Bars: Glass / Aurora / Soft float as a rounded pill off the page; Classic / Minimal / Reading are the page
+    // colour set off by a hairline; Terminal / Neon a dark status strip (Neon lit by a fine tube in the middle).
+    val flatColor = when (st) {
+        Style.Classic, Style.Minimal, Style.Reading -> T.bg
+        else -> T.surface1
+    }
+    val litColor = T.accent
+    val glassNav = com.daybook.app.ui.theme.LocalGlass.current.active(com.daybook.app.ui.theme.GlassArea.Nav)
+    val glassTint = if (floating) T.surface1 else flatColor
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            // v0.5.3 Phase 7 (#40) — the 6.dp radius is kept: the pill nav is a single docked
-            // surface (no card stacked under it), so there is no shadow-on-shadow "muddy halo".
-            // On API 26–27 `ambientColor`/`spotColor` are ignored and this draws as a flat black
-            // projection at ~0.4 alpha — acceptable for one edge. NEEDS a physical API 26–27
-            // device check before shipping 0.5.3 (none available); see V053_REGRESSION.md.
-            .shadow(6.dp, NavShape, clip = false, ambientColor = Color.Black.copy(0.4f), spotColor = Color.Black.copy(0.4f))
-            .clip(NavShape)
-            .background(DaybookColors.Surface)
-            .drawBehind {
-                drawLine(
-                    color = hairlineColor,
-                    start = Offset(0f, 0f),
-                    end = Offset(size.width, 0f),
-                    strokeWidth = 1.dp.toPx()
-                )
-            }
-            .windowInsetsPadding(WindowInsets.navigationBars)
+            .then(
+                if (floating) Modifier
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp)
+                    .then(if (glassNav) Modifier.glassSurface(pillShape, glassTint, com.daybook.app.ui.theme.GlassArea.Nav) else Modifier.barSurface(pillShape))
+                    .clip(pillShape)
+                else Modifier
+                    .then(if (glassNav) Modifier.glassSurface(androidx.compose.ui.graphics.RectangleShape, glassTint, com.daybook.app.ui.theme.GlassArea.Nav) else Modifier.background(flatColor))
+                    .drawBehind {
+                        drawLine(
+                            color = hairlineColor,
+                            start = Offset(0f, 0f),
+                            end = Offset(size.width, 0f),
+                            strokeWidth = (if (st == Style.Classic) 0.5.dp else 1.dp).toPx()
+                        )
+                        if (st == Style.Neon) {
+                            drawRect(
+                                Brush.horizontalGradient(
+                                    listOf(Color.Transparent, litColor.copy(alpha = 0.55f), T.accent2.copy(alpha = 0.55f), Color.Transparent)
+                                ),
+                                topLeft = Offset(0f, 0f),
+                                size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx())
+                            )
+                        }
+                    }
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+            )
     ) {
+        // N2 — one sliding/morphing selection indicator shared by all items (replaces the per-item
+        // static background). Position springs with slight overshoot; width stretches while it
+        // travels so it reads as a liquid blob. Reduce-motion snaps. Read only in the draw phase.
+        val reduceMotion = LocalReduceMotion.current
+        val selIdx = items.indexOfFirst { it.route == currentRoute }
+        val indPos by animateFloatAsState(
+            selIdx.coerceAtLeast(0).toFloat(),
+            if (reduceMotion) snap() else spring(dampingRatio = 0.72f, stiffness = 380f),
+            label = "navIndPos"
+        )
+        val indAlpha by animateFloatAsState(
+            if (selIdx >= 0) 1f else 0f,
+            if (reduceMotion) snap() else tween(160),
+            label = "navIndAlpha"
+        )
+        val indColor = T.accent.copy(alpha = if (beastFlavor) 0.20f else 0.10f)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = NavContentHeight)
+                .drawBehind {
+                    val n = items.size
+                    if (n == 0 || indAlpha <= 0f) return@drawBehind
+                    val cell = size.width / n
+                    val inset = 6.dp.toPx()
+                    val travel = kotlin.math.abs(selIdx.coerceAtLeast(0) - indPos)
+                    val extra = (travel * 0.5f).coerceAtMost(0.8f) * cell * 0.5f
+                    val left = indPos * cell + inset - extra / 2f
+                    val w = cell - inset * 2f + extra
+                    val top = 4.dp.toPx()
+                    drawRoundRect(
+                        color = indColor,
+                        topLeft = Offset(left, top),
+                        size = androidx.compose.ui.geometry.Size(w, size.height - top * 2f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(22.dp.toPx()),
+                        alpha = indAlpha
+                    )
+                }
         ) {
             Row(
                 // B23 hotfix — was `fillMaxSize()`. With the outer Box now `heightIn(min = …)`
@@ -124,7 +199,6 @@ fun FloatingPillNav(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val reduceMotion = LocalReduceMotion.current
                 val haptics = com.daybook.app.ui.theme.rememberDaybookHaptics()
                 val longPressTimeoutMillis = LocalViewConfiguration.current.longPressTimeoutMillis
                 val rampMillis = remember(longPressTimeoutMillis) { longPressRampMillis(longPressTimeoutMillis) }
@@ -132,7 +206,9 @@ fun FloatingPillNav(
                 items.forEach { item ->
                     val selected = item.route == currentRoute
                     val tint by animateColorAsState(
-                        if (selected) accent else DaybookColors.TextMuted,
+                        // proven pairs: textPrimary / accentText / textSecondary on the bar's surface (see TubeThemeContrastTest)
+                        if (selected) (if (st == Style.Classic || st == Style.Minimal || st == Style.Reading) T.textPrimary else T.accentText)
+                        else T.textSecondary,
                         Motion.softSpring(),
                         label = "navTint"
                     )
@@ -173,6 +249,28 @@ fun FloatingPillNav(
                             else -> Motion.softSpring()
                         },
                         label = "navHoldTint"
+                    )
+
+                    // N2 — icon bounce on select, press squeeze, label fade; all snap under reduce-motion.
+                    val selScale by animateFloatAsState(
+                        if (selected) 1.12f else 1f,
+                        if (reduceMotion) snap() else spring(dampingRatio = 0.4f, stiffness = 500f),
+                        label = "navSelScale"
+                    )
+                    val pressScale by animateFloatAsState(
+                        if (pressed && !reduceMotion) 0.88f else 1f,
+                        if (reduceMotion) snap() else Motion.pressSpring(),
+                        label = "navPressScale"
+                    )
+                    val iconLift by animateFloatAsState(
+                        if (selected) -2f else 0f,
+                        if (reduceMotion) snap() else spring(dampingRatio = 0.5f, stiffness = 450f),
+                        label = "navIconLift"
+                    )
+                    val labelAlpha by animateFloatAsState(
+                        if (selected) 1f else 0.72f,
+                        if (reduceMotion) snap() else tween(200),
+                        label = "navLabelAlpha"
                     )
 
                     Column(
@@ -216,15 +314,19 @@ fun FloatingPillNav(
                     ) {
                         Box {
                             Icon(
-                                imageVector = item.icon,
+                                imageVector = if (selected) (item.selectedIcon ?: item.icon) else item.icon,
                                 // v0.5.3 Phase 0 (§3.10) — label Text below is always visible, so
                                 // the icon is decorative; null stops TalkBack double-reading
                                 // "Today, Today". The gesture reaches TalkBack via onLongClickLabel.
                                 contentDescription = null,
                                 tint = holdTint,
                                 modifier = Modifier
-                                    .size(if (selected) 24.dp else 22.dp)
-                                    .graphicsLayer { scaleX = holdScale; scaleY = holdScale }
+                                    .size(24.dp)
+                                    .graphicsLayer {
+                                        val sc = holdScale * selScale * pressScale
+                                        scaleX = sc; scaleY = sc
+                                        translationY = iconLift.dp.toPx()
+                                    }
                             )
                             // A5 (§3.6.3 b) — the persistent hint dot, until the gesture is used
                             // once. Decorative; the coach-mark text carries the announcement.
@@ -241,7 +343,7 @@ fun FloatingPillNav(
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            item.label,
+                            themedTab(item.label),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                             ),
@@ -249,7 +351,7 @@ fun FloatingPillNav(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = labelAlpha }
                         )
                     }
                 }
@@ -291,7 +393,14 @@ fun DaybookScaffold(
     content: @Composable (contentPadding: PaddingValues) -> Unit
 ) {
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val navClearance: Dp = if (showNav) NavContentHeight + 12.dp + navBarInset else 0.dp
+    // The floating pill (Glass / Aurora / Soft) adds its own 6dp top + 10dp bottom margins.
+    val pillExtra: Dp = if (T.style.floatingBar) 20.dp else 0.dp
+    // N2 — the bar can grow past its nominal height (large font scale, 3-line labels), so the
+    // clearance is the larger of the computed value and the bar's actual measured height.
+    var measuredNavPx by remember { mutableStateOf(0) }
+    val measuredNav = with(LocalDensity.current) { measuredNavPx.toDp() }
+    val nominalNav: Dp = NavContentHeight + 12.dp + pillExtra + navBarInset
+    val navClearance: Dp = if (showNav) maxOf(nominalNav, measuredNav + 8.dp) else 0.dp
     val fabClearance: Dp = if (fabPresent) IconButtonSize.Fab.dp + 16.dp else 0.dp
     val contentPadding = PaddingValues(
         start = Spacing.screenH,
@@ -305,11 +414,19 @@ fun DaybookScaffold(
             .background(DaybookColors.Bg)
             .clipToBounds()
     ) {
-        content(contentPadding)
-        DaybookScaffoldNav(
-            showNav, currentRoute, navItems, onSelectRoute,
-            onLongSelect, longPressRoute, longPressLabel, hintDotRoutes
-        )
+        val hazeState = androidx.compose.runtime.remember { dev.chrisbanes.haze.HazeState() }
+        // Screen content is the haze source (backed by the page colour so the blur never samples
+        // transparency); the nav is its sibling, so it blurs whatever scrolls beneath it.
+        Box(Modifier.fillMaxSize().background(DaybookColors.Bg).haze(hazeState)) {
+            content(contentPadding)
+        }
+        androidx.compose.runtime.CompositionLocalProvider(com.daybook.app.ui.theme.LocalHazeState provides hazeState) {
+            DaybookScaffoldNav(
+                showNav, currentRoute, navItems, onSelectRoute,
+                onLongSelect, longPressRoute, longPressLabel, hintDotRoutes,
+                onHeight = { measuredNavPx = it }
+            )
+        }
         if (showNav && coachMark != null) {
             coachMark(navClearance)
         }
@@ -328,10 +445,12 @@ private fun BoxScope.DaybookScaffoldNav(
     onLongSelect: ((String) -> Unit)? = null,
     longPressRoute: String? = null,
     longPressLabel: String? = null,
-    hintDotRoutes: Set<String> = emptySet()
+    hintDotRoutes: Set<String> = emptySet(),
+    onHeight: (Int) -> Unit = {}
 ) {
     if (!showNav) return
-    Box(
+    val glassNav = com.daybook.app.ui.theme.LocalGlass.current.active(com.daybook.app.ui.theme.GlassArea.Nav)
+    if (!glassNav) Box(
         Modifier
             .align(Alignment.BottomCenter)
             .fillMaxWidth()
@@ -347,7 +466,7 @@ private fun BoxScope.DaybookScaffoldNav(
         items = navItems,
         currentRoute = currentRoute,
         onSelect = onSelectRoute,
-        modifier = Modifier.align(Alignment.BottomCenter),
+        modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { onHeight(it.height) },
         onLongSelect = onLongSelect,
         longPressRoute = longPressRoute,
         longPressLabel = longPressLabel,

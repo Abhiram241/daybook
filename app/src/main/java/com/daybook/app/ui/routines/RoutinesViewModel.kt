@@ -61,6 +61,8 @@ data class RoutineItem(
     val isArchived: Boolean,
     val nextText: String?,
     val isBatch: Boolean,
+    // Plan §8: INDIVIDUAL / JOURNAL habit with no reminder time — shown as "All day".
+    val isUntimed: Boolean = false,
     // v0.5.5: "Ongoing" (STREAK) habit fields. `streakDays` is null when not started, else the
     // inclusive running day-count as of the last minute tick.
     val isStreak: Boolean,
@@ -173,6 +175,7 @@ class RoutinesViewModel @Inject constructor(
                 habit to (if (habit.isArchived) null else nextMap[habit.id])
             }
             sortHabits(rows, f.sort).map { (habit, nextMillis) ->
+                val untimed = com.daybook.app.data.habitIsEffectivelyUntimed(habit.type, habit.isUntimed)
                 RoutineItem(
                     id = habit.id,
                     title = habit.title,
@@ -183,8 +186,10 @@ class RoutinesViewModel @Inject constructor(
                     activeDays = DateTimeUtils.jsonToDays(habit.activeDaysJson).map { DateTimeUtils.getDayName(it) },
                     snoozeInterval = habit.snoozeIntervalMinutes,
                     isArchived = habit.isArchived,
-                    nextText = nextMillis?.let { "Next: ${DateTimeUtils.formatWhen(it)}" },
+                    // Plan §8: no "Next: ... 11:59 PM" for an all-day habit (it never notifies).
+                    nextText = if (untimed) null else nextMillis?.let { "Next: ${DateTimeUtils.formatWhen(it)}" },
                     isBatch = habit.type == HabitType.BATCH,
+                    isUntimed = untimed,
                     isStreak = habit.type == HabitType.STREAK,
                     streakStartedAt = habit.streakStartedAt,
                     streakLongest = habit.streakLongest,

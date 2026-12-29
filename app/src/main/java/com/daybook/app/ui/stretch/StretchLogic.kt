@@ -134,4 +134,61 @@ object StretchLogic {
         val s = (activeMs / 1000).toInt()
         return if (s < 60) "$s s" else "${s / 60} min ${s % 60} s"
     }
+
+    // ---- whole-routine progress (view only; pure) ------------------------------------------
+
+    private fun ceilSec(ms: Long) = ((ms.coerceAtLeast(0) + 999) / 1000).toInt()
+
+    /** Seconds one step takes start to finish: its prep wait plus its timer. */
+    fun stepTotalSec(step: StretchStep): Int = step.prepSec + step.durationSec
+
+    /** Seconds still to run on the CURRENT step (speech time is not counted; it is unpredictable). */
+    fun currentStepRemainingSec(state: StretchState.Active, nowMs: Long): Int {
+        val step = state.step
+        return when (val p = state.phase) {
+            is Phase.Speaking -> stepTotalSec(step)
+            is Phase.Prep -> ceilSec(p.endsAtMs - nowMs) + step.durationSec
+            is Phase.Timer -> ceilSec(p.endsAtMs - nowMs)
+            is Phase.Paused -> when (p.kind) {
+                PausedKind.SPEAKING -> stepTotalSec(step)
+                PausedKind.PREP -> ceilSec(p.remainingMs) + step.durationSec
+                PausedKind.TIMER -> ceilSec(p.remainingMs)
+            }
+        }
+    }
+
+    /** Whole-routine time left: current step's remainder plus every later step in full. */
+    fun routineRemainingSec(state: StretchState.Active, nowMs: Long): Int =
+        currentStepRemainingSec(state, nowMs) +
+            state.plan.steps.drop(state.index + 1).sumOf { stepTotalSec(it) }
+
+    /** Whole-routine planned time (prep + timer of every step). */
+    fun routineTotalSec(plan: RoutinePlan): Int = plan.steps.sumOf { stepTotalSec(it) }
+
+    /** 0f..1f share of the routine's planned time already behind us. */
+    fun routineProgress(state: StretchState.Active, nowMs: Long): Float {
+        val total = routineTotalSec(state.plan)
+        if (total <= 0) return 0f
+        return (1f - routineRemainingSec(state, nowMs).toFloat() / total).coerceIn(0f, 1f)
+    }
+
+    enum class RowStatus { DONE, SKIPPED, CURRENT, UPCOMING }
+
+    /** One line of the all-stretches list. [countdownSec] is set only on the CURRENT row. */
+    data class StepRow(
+        val name: String,
+        val durationSec: Int,
+        val status: RowStatus,
+        val countdownSec: Int? = null,
+    )
+
+    fun stepRows(state: StretchState.Active, nowMs: Long): List<StepRow> =
+        state.plan.steps.mapIndexed { i, st ->
+            when {
+                i == state.index -> StepRow(st.name, st.durationSec, RowStatus.CURRENT, display(state, nowMs).countdownSec)
+                i in state.completedSteps -> StepRow(st.name, st.durationSec, RowStatus.DONE)
+                i < state.index -> StepRow(st.name, st.durationSec, RowStatus.SKIPPED)
+                else -> StepRow(st.name, st.durationSec, RowStatus.UPCOMING)
+            }
+        }
 }

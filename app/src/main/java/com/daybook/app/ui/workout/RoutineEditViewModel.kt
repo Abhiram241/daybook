@@ -28,6 +28,8 @@ import javax.inject.Inject
 class RoutineEditViewModel @Inject constructor(
     private val repo: WorkoutRepository,
     appSettingsRepository: AppSettingsRepository,
+    private val swapper: com.daybook.app.data.ai.routine.RoutineSwapper,
+    private val aiRepo: com.daybook.app.data.ai.routine.AiRoutineRepository,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
@@ -49,6 +51,7 @@ class RoutineEditViewModel @Inject constructor(
     )
 
     private val routineId: String? = savedStateHandle["routineId"]
+    val editingRoutineId: String? get() = routineId
     private val _state = MutableStateFlow(State(isEdit = routineId != null))
     val state: StateFlow<State> = _state.asStateFlow()
 
@@ -60,27 +63,110 @@ class RoutineEditViewModel @Inject constructor(
         // MutableStateFlow instead (mirrors the existing notification-deep-link mechanism). See
         // `MainActivity.pickedExerciseId`'s KDoc for the full story.
 
-        val id = routineId
-        if (id != null) {
-            safeLaunch {
-                // One-shot reads — the editor loads once, then edits are purely local (draft
-                // rows) until Save.
-                val r = repo.observeRoutine(id).first()
-                val rows = repo.observeRoutineExercises(id).first()
-                if (r != null) {
-                    val drafts = rows.sortedBy { it.orderIndex }.map {
-                        RoutineExerciseDraft(
-                            id = it.id, exerciseId = it.exerciseId, targetSets = it.targetSets,
-                            targetReps = it.targetReps, targetWeightKg = it.targetWeightKg,
-                            targetDurationSeconds = it.targetDurationSeconds,
-                            targetDistanceMeters = it.targetDistanceMeters,
-                            restSeconds = it.restSeconds, notes = it.notes
-                        )
-                    }
-                    _state.update { it.copy(name = r.name, notes = r.notes.orEmpty(), exercises = drafts) }
-                    refreshNames(drafts)
+        if (routineId != null) safeLaunch { loadFromDb() }
+    }
+
+    /** True once a saved routine exists to hand to the AI editor. */
+    val canEditWithAi: Boolean get() = routineId != null
+
+    /** One-shot reads — the editor loads, then edits are purely local (draft rows) until Save. */
+    private suspend fun loadFromDb() {
+        val id = routineId ?: return
+        val r = repo.observeRoutine(id).first()
+        val rows = repo.observeRoutineExercises(id).first()
+        if (r != null) {
+            val drafts = rows.sortedBy { it.orderIndex }.map {
+                RoutineExerciseDraft(
+                    id = it.id, exerciseId = it.exerciseId, targetSets = it.targetSets,
+                    targetReps = it.targetReps, targetWeightKg = it.targetWeightKg,
+                    targetDurationSeconds = it.targetDurationSeconds,
+                    targetDistanceMeters = it.targetDistanceMeters,
+                    restSeconds = it.restSeconds, notes = it.notes
+                )
+            }
+            _state.update { it.copy(name = r.name, notes = r.notes.orEmpty(), exercises = drafts) }
+            refreshNames(drafts)
+        }
+    }
+
+    /** Re-read the routine after the AI editor changed it. Drops unsaved local edits (they were saved first). */
+    fun reload() { safeLaunch { loadFromDb() } }
+
+    /** Saves the current edits WITHOUT leaving, then runs [then] (used before opening "Edit with AI"). */
+    fun saveThen(then: () -> Unit) {
+        val s = _state.value
+        val id = routineId ?: return
+        if (s.name.isBlank() || s.busy) return
+        _state.update { it.copy(busy = true, rejectedMessage = null) }
+        safeLaunch {
+            val r = runCatching { repo.updateRoutine(id, s.name, s.notes, s.exercises) }
+            _state.update { it.copy(busy = false, rejectedMessage = if (r.isFailure) "Couldn't save this routine. Try again." else null) }
+            if (r.isSuccess) then()
+        }
+    }
+
+    // ---- per-exercise "Suggest swap" ----
+    data class SwapState(
+        val draftId: String,
+        val exerciseName: String,
+        val loading: Boolean = true,
+        val suggestions: List<com.daybook.app.data.ai.routine.SwapSuggestion> = emptyList(),
+        val error: String? = null,
+        val needsNotice: Boolean = false,
+        val noKey: Boolean = false
+    )
+
+    private val _swap = MutableStateFlow<SwapState?>(null)
+    val swap: StateFlow<SwapState?> = _swap.asStateFlow()
+    private var swapJob: kotlinx.coroutines.Job? = null
+
+    fun suggestSwap(draftId: String) {
+        val d = _state.value.exercises.firstOrNull { it.id == draftId } ?: return
+        val info = _state.value.exerciseNames[d.exerciseId]
+        _swap.value = SwapState(draftId, info?.first ?: "Exercise")
+        swapJob?.cancel()
+        swapJob = safeLaunch {
+            val resolved = repo.resolveExercise(d.exerciseId)
+            val names = _state.value.exercises.mapNotNull { _state.value.exerciseNames[it.exerciseId]?.first }
+            val outcome = swapper.suggest(
+                d.exerciseId, info?.first ?: "Exercise", (info?.third ?: MuscleGroup.OTHER).name,
+                resolved?.equipment?.name.orEmpty(), names
+            )
+            _swap.update { cur ->
+                if (cur?.draftId != draftId) cur else when (outcome) {
+                    is com.daybook.app.data.ai.routine.SwapOutcome.Found -> cur.copy(loading = false, suggestions = outcome.items)
+                    is com.daybook.app.data.ai.routine.SwapOutcome.Failure -> cur.copy(loading = false, error = outcome.message)
+                    com.daybook.app.data.ai.routine.SwapOutcome.NoKey -> cur.copy(loading = false, noKey = true)
+                    com.daybook.app.data.ai.routine.SwapOutcome.NeedsNotice -> cur.copy(loading = false, needsNotice = true)
                 }
             }
+        }
+    }
+
+    fun acknowledgeSwapNotice() {
+        val id = _swap.value?.draftId ?: return
+        swapper.acknowledge()
+        suggestSwap(id)
+    }
+
+    fun dismissSwap() { swapJob?.cancel(); _swap.value = null }
+
+    /** Replace the exercise in one row; targets are kept when the tracking mode matches, else reset. */
+    fun applySwap(draftId: String, suggestion: com.daybook.app.data.ai.routine.SwapSuggestion) {
+        safeLaunch {
+            val old = _state.value.exercises.firstOrNull { it.id == draftId } ?: return@safeLaunch
+            val oldInfo = _state.value.exerciseNames[old.exerciseId]
+            val newId = suggestion.match?.id ?: aiRepo.createCustomExercise(
+                suggestion.name, (oldInfo?.third ?: MuscleGroup.OTHER).name,
+                com.daybook.app.data.workout.Equipment.OTHER.name, oldInfo?.second ?: "WEIGHT_REPS"
+            )
+            val newMode = suggestion.match?.trackingMode ?: oldInfo?.second ?: "WEIGHT_REPS"
+            val sameMode = newMode == (oldInfo?.second ?: newMode)
+            val updated = if (sameMode) old.copy(exerciseId = newId)
+            else RoutineExerciseDraft(id = old.id, exerciseId = newId, restSeconds = old.restSeconds, notes = old.notes)
+            _state.update { st -> st.copy(exercises = st.exercises.map { if (it.id == draftId) updated else it }) }
+            refreshNames(listOf(updated))
+            _swap.value = null
         }
     }
 

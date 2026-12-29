@@ -86,6 +86,13 @@ class SettingsViewModel @Inject constructor(
             ?: "Test notification sent"
     }
 
+    /** Posts one sample of every notification kind (icon/accent check in the shade). */
+    fun sendAllSampleNotifications() {
+        notificationUtils.createNotificationChannels()
+        _testNotificationResult.value = notificationUtils.postAllSampleNotifications()
+            ?: "Sent one of each notification kind"
+    }
+
     /** Regenerates the occurrence window and re-arms every alarm. */
     fun resyncReminders() {
         safeLaunch(Dispatchers.IO) {
@@ -214,6 +221,15 @@ class SettingsViewModel @Inject constructor(
     val themeMode: StateFlow<ThemeMode> = settingsRepository.observeSettings()
         .map { ThemeMode.fromKeyOrDefault(it.themeMode) }
         .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThemeMode.DEFAULT)
+
+    /** Theme redesign: the active theme id (palette id or "system"). */
+    val themeId: StateFlow<String> = settingsRepository.observeSettings()
+        .map { com.daybook.app.ui.theme.canonicalThemeId(it.themeId) }
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.daybook.app.ui.theme.DAYBOOK_DEFAULT_THEME_ID)
+
+    fun setThemeId(id: String) {
+        safeLaunch { settingsRepository.setThemeId(id) }
+    }
 
     fun setThemeMode(mode: ThemeMode) {
         safeLaunch { settingsRepository.setThemeMode(mode.storageKey) }

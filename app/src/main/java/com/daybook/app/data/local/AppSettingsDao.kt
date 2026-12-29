@@ -232,4 +232,14 @@ interface AppSettingsDao {
     /** Zeroes the active window (days is only the slider memory and is kept). */
     @Query("UPDATE app_settings SET cooldown_started_epoch = 0, cooldown_until_epoch = 0 WHERE id = 1")
     suspend fun clearCooldownWindow()
+    // Theme redesign (DB v39).
+    @Query("UPDATE app_settings SET theme_id = :v WHERE id = 1")
+    suspend fun updateThemeId(v: String)
+    /** Beast Mode's own palette (DB v43); Daybook mode's stays in [updateThemeId]. */
+    @Query("UPDATE app_settings SET beast_theme_id = :v WHERE id = 1")
+    suspend fun updateBeastThemeId(v: String)
+    @Query("UPDATE app_settings SET theme_onboarding_seen = :v WHERE id = 1")
+    suspend fun updateThemeOnboardingSeen(v: Boolean)
+    @Query("UPDATE app_settings SET hydration_moved_hint_seen = :v WHERE id = 1")
+    suspend fun updateHydrationMovedHintSeen(v: Boolean)
 }

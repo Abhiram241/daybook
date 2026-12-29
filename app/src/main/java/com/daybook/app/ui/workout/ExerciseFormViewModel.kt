@@ -25,6 +25,7 @@ class ExerciseFormViewModel @Inject constructor(
         val primaryMuscle: MuscleGroup = MuscleGroup.OTHER,
         val equipment: Equipment = Equipment.NONE,
         val trackingMode: String = "WEIGHT_REPS",
+        val howTo: String = "",
         val busy: Boolean = false,
         val done: Boolean = false,
         val rejectedMessage: String? = null
@@ -45,7 +46,8 @@ class ExerciseFormViewModel @Inject constructor(
                             name = existing.name,
                             primaryMuscle = existing.primaryMuscle,
                             equipment = existing.equipment,
-                            trackingMode = existing.trackingMode
+                            trackingMode = existing.trackingMode,
+                            howTo = existing.notes.orEmpty()
                         )
                     }
                 }
@@ -57,6 +59,7 @@ class ExerciseFormViewModel @Inject constructor(
     fun setPrimaryMuscle(v: MuscleGroup) = _state.update { it.copy(primaryMuscle = v) }
     fun setEquipment(v: Equipment) = _state.update { it.copy(equipment = v) }
     fun setTrackingMode(v: String) = _state.update { it.copy(trackingMode = v) }
+    fun setHowTo(v: String) = _state.update { it.copy(howTo = v.take(1500)) }
 
     fun save() {
         val s = _state.value
@@ -79,11 +82,13 @@ class ExerciseFormViewModel @Inject constructor(
                     repo.updateExercise(
                         base.copy(
                             name = s.name.trim(), primaryMuscle = s.primaryMuscle.name,
-                            equipment = s.equipment.name, trackingMode = s.trackingMode
+                            equipment = s.equipment.name, trackingMode = s.trackingMode,
+                            notes = s.howTo.trim().ifBlank { null }
                         )
                     )
                 } else {
                     repo.createCustomExercise(s.name, s.primaryMuscle, s.equipment, s.trackingMode)
+                        ?.let { id -> if (s.howTo.isNotBlank()) repo.saveHowTo(id, s.howTo) }
                 }
             }
             if (result.isSuccess) {

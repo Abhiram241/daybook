@@ -18,6 +18,12 @@ object WorkoutRoutes {
     const val SESSION = "workout_session/{sessionId}"
     const val DETAIL = "workout_detail/{sessionId}"
     const val ROUTINE_EDIT = "routine_edit?routineId={routineId}"
+    const val STRETCH_AI = "stretch_ai_builder"
+    const val STRETCH_AI_EDIT = "stretch_ai_edit/{routineId}"          // Edit a stretch routine with AI (diff preview)
+    const val STRETCH_AI_ONE = "stretch_ai_one?stretchId={stretchId}"  // Improve a library stretch, or generate one
+    const val AI_ROUTINE_EDIT = "ai_routine_edit?routineId={routineId}"  // instruction -> AI -> diff preview -> apply
+    const val LIBRARY_AUDIT = "library_audit"      // Beast Settings > Library audit (AI duplicates + property fixes)
+    const val AI_ROUTINE = "ai_routine_builder"  // paste a routine, AI builds a preview (AI_ROUTINE_BUILDER_PLAN.md)
     const val PICK_EXERCISE = "add_exercise"
     const val NEW_EXERCISE = "new_exercise"
     const val EDIT_EXERCISE = "edit_exercise/{exerciseId}"
@@ -32,18 +38,22 @@ object WorkoutRoutes {
 
     /** Every route inside the mode — the gate for the Beast Mode accent (§3.8.3). */
     val ALL: Set<String> = setOf(
-        HOME, HISTORY, LIBRARY, SETTINGS, SESSION, DETAIL, ROUTINE_EDIT,
+        HOME, HISTORY, LIBRARY, SETTINGS, SESSION, DETAIL, ROUTINE_EDIT, AI_ROUTINE, AI_ROUTINE_EDIT, STRETCH_AI,
         PICK_EXERCISE, NEW_EXERCISE, EDIT_EXERCISE, EXERCISE_REVIEW,
-        STRETCHES, STRETCH_ROUTINE_EDIT, STRETCH_EDIT, STRETCH_RUN
+        STRETCHES, STRETCH_ROUTINE_EDIT, STRETCH_EDIT, STRETCH_RUN, LIBRARY_AUDIT
     )
 
     fun session(sessionId: String) = "workout_session/$sessionId"
     fun detail(sessionId: String) = "workout_detail/$sessionId"
     fun routineEdit(routineId: String?) =
         if (routineId != null) "routine_edit?routineId=$routineId" else "routine_edit"
+    fun aiRoutineEdit(routineId: String) = "ai_routine_edit?routineId=$routineId"
     fun editExercise(exerciseId: String) = "edit_exercise/$exerciseId"
     fun stretchRoutineEdit(routineId: String?) =
         if (routineId != null) "stretch_routine_edit?routineId=$routineId" else "stretch_routine_edit"
+    fun stretchAiEdit(routineId: String) = "stretch_ai_edit/$routineId"
+    fun stretchAiOne(stretchId: String?) =
+        if (stretchId != null) "stretch_ai_one?stretchId=$stretchId" else "stretch_ai_one"
     fun stretchEdit(stretchId: String?) =
         if (stretchId != null) "stretch_edit?stretchId=$stretchId" else "stretch_edit"
     /** [ids] null/empty -> the whole queue; otherwise a specific scoped first pass (item 1). */

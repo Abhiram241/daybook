@@ -1,5 +1,6 @@
 package com.daybook.app.ui.components
 
+import com.daybook.app.ui.theme.T
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,7 +38,7 @@ fun TextLink(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    color: Color = LocalAccent.current,
+    color: Color = T.accentText,
     leadingIcon: ImageVector? = null
 ) {
     Row(

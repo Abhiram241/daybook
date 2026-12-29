@@ -1,5 +1,7 @@
 package com.daybook.app.ui.routines
 
+import com.daybook.app.ui.theme.themedSurface
+import com.daybook.app.ui.theme.themedScreenBg
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -9,8 +11,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons as MI
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -74,7 +74,7 @@ fun HabitFormScaffold(
     Column(
         Modifier
             .fillMaxSize()
-            .background(DaybookColors.Bg)
+            .themedScreenBg()
     ) {
         // v0.5.3 Phase 4 (§4.1) — pinned back header; the Delete action moves into its trailing
         // slot. The headline no longer has its own first list item (§4.1).
@@ -117,7 +117,7 @@ fun HabitFormScaffold(
                         placeholder = "Drink water"
                     )
                     Text(
-                        "You'll be reminded at each time you set, and asked to check it off.",
+                        "Set a reminder time to be notified, or leave it empty to just check it off on Today.",
                         style = DaybookText.Caption,
                         color = DaybookColors.TextMuted
                     )
@@ -158,7 +158,7 @@ fun HabitFormScaffold(
                                 "Ongoing habits track a running day count. No reminders — start and stop " +
                                     "them from the Habits tab."
                             HabitType.INDIVIDUAL ->
-                                "This habit gets its own reminder at each time you set."
+                                "This habit gets its own reminder at each time you set. With no time it shows on Today all day."
                             HabitType.JOURNAL ->
                                 "Journal habits ask your saved questions at each reminder time, in a chat."
                         },
@@ -168,12 +168,17 @@ fun HabitFormScaffold(
             }
             if (state.type == HabitType.INDIVIDUAL || state.type == HabitType.JOURNAL) {
                 item {
-                    ReminderTimesEditor(
-                        times = state.times,
-                        onAdd = { if (state.times.none { t -> t == it }) { state.times.add(it); state.times.sort() } },
-                        onUpdate = { i, t -> state.times.updateTimeMerging(i, t) },
-                        onRemove = { state.times.removeAt(it) }
-                    )
+                    // Plan §8: time is optional. No time = untimed "All day" item on Today only.
+                    FormGroup("Reminder (optional)") {
+                        ReminderTimesEditor(
+                            times = state.times,
+                            onAdd = { if (state.times.none { t -> t == it }) { state.times.add(it); state.times.sort() } },
+                            onUpdate = { i, t -> state.times.updateTimeMerging(i, t) },
+                            onRemove = { state.times.removeAt(it) },
+                            emptyText = HABIT_NO_REMINDER_TEXT,
+                            addLabel = "+ Add time"
+                        )
+                    }
                 }
             }
             item {
@@ -263,7 +268,7 @@ fun HabitFormScaffold(
                     }
                 }
             }
-            if (state.type == HabitType.INDIVIDUAL && !nextReminderPreview.isNullOrBlank()) {
+            if (state.type == HabitType.INDIVIDUAL && state.times.isNotEmpty() && !nextReminderPreview.isNullOrBlank()) {
                 item {
                     Text("Next reminder: $nextReminderPreview", style = DaybookText.CardSubtitle, color = DaybookColors.TextMuted)
                 }
@@ -288,13 +293,28 @@ fun HabitFormScaffold(
 
 fun tintToColorTag(name: String): ColorTag = ColorTag.fromNameOrAuto(name)
 
+/** Plan §8 — empty-state copy of the habit "Reminder (optional)" section. */
+const val HABIT_NO_REMINDER_TEXT = "No reminder: shows on Today only"
+
 /**
- * v0.5.5 — pure Save-enabled predicate. INDIVIDUAL still needs ≥1 reminder time; BATCH and STREAK
- * ("Ongoing") need only a non-blank title. Journal-as-habit round: JOURNAL schedules exactly like
- * INDIVIDUAL (B4) so it needs ≥1 reminder time too. See `HabitFormSaveEnabledTest`.
+ * Pure Save-enabled predicate. Habits optional-time round (plan §8): a reminder time is now
+ * optional for INDIVIDUAL and JOURNAL too, so every type needs only a non-blank title.
+ * [timeCount] is kept for call-site compatibility. See `HabitFormSaveEnabledTest`.
  */
+@Suppress("UNUSED_PARAMETER")
 fun habitFormSaveEnabled(title: String, type: HabitType, timeCount: Int): Boolean =
-    title.isNotBlank() && (type !in setOf(HabitType.INDIVIDUAL, HabitType.JOURNAL) || timeCount > 0)
+    title.isNotBlank()
+
+/**
+ * Plan §8 — pure: is the habit saved as untimed (an all-day Today item, no alarms)? Only
+ * INDIVIDUAL / JOURNAL carry per-habit times, so only they can be untimed. BATCH / STREAK: false.
+ */
+fun habitFormIsUntimed(type: HabitType, timeCount: Int): Boolean =
+    (type == HabitType.INDIVIDUAL || type == HabitType.JOURNAL) && timeCount == 0
+
+/** Plan §8 — pure: the "Next reminder" preview text; null when there is no reminder to preview. */
+fun nextReminderPreviewText(timeCount: Int, preview: String?): String? =
+    if (timeCount == 0 || preview.isNullOrBlank()) null else preview
 
 /**
  * Journal-as-habit round: the per-habit ordered Questions editor, a straight port of the (now
@@ -315,12 +335,18 @@ private fun JournalQuestionsFormGroup(state: HabitFormState) {
         Spacer(Modifier.height(8.dp))
         var editingIndex by remember { mutableStateOf(-1) }
         var editingDraft by remember { mutableStateOf("") }
+        val qKeys = state.journalQuestions.mapIndexed { i, q -> q + "\u0000" + state.journalQuestions.take(i).count { it == q } }
+        val qDrag = rememberDragReorder(keys = qKeys) { from, to ->
+            val moved = com.daybook.app.data.moveInList(state.journalQuestions.toList(), from, to)
+            state.journalQuestions.clear(); state.journalQuestions.addAll(moved)
+        }
         state.journalQuestions.forEachIndexed { index, question ->
             Row(
                 modifier = Modifier
+                    .dragItem(qDrag, qKeys[index])
                     .fillMaxWidth()
+                    .themedSurface(AppShapes.field, DaybookColors.SurfaceElevated)
                     .clip(AppShapes.field)
-                    .background(DaybookColors.SurfaceElevated)
                     .clickableImpl(remember { MutableInteractionSource() }) {
                         editingIndex = index; editingDraft = question
                     }
@@ -333,28 +359,10 @@ private fun JournalQuestionsFormGroup(state: HabitFormState) {
                     color = DaybookColors.TextPrimary,
                     modifier = Modifier.weight(1f)
                 )
-                CircleIconButton(
-                    icon = MI.Filled.KeyboardArrowUp,
-                    contentDescription = "Move up",
-                    enabled = index > 0,
-                    onClick = {
-                        val moved = com.daybook.app.data.moveInList(state.journalQuestions.toList(), index, index - 1)
-                        state.journalQuestions.clear(); state.journalQuestions.addAll(moved)
-                    },
-                    size = IconButtonSize.Sm.dp
-                )
-                Spacer(Modifier.width(4.dp))
-                CircleIconButton(
-                    icon = MI.Filled.KeyboardArrowDown,
-                    contentDescription = "Move down",
-                    enabled = index < state.journalQuestions.size - 1,
-                    onClick = {
-                        val moved = com.daybook.app.data.moveInList(state.journalQuestions.toList(), index, index + 1)
-                        state.journalQuestions.clear(); state.journalQuestions.addAll(moved)
-                    },
-                    size = IconButtonSize.Sm.dp
-                )
-                Spacer(Modifier.width(4.dp))
+                if (state.journalQuestions.size > 1) {
+                    DragHandle(qDrag, qKeys[index], handleSize = 36.dp)
+                    Spacer(Modifier.width(4.dp))
+                }
                 CircleIconButton(
                     icon = MI.Filled.Delete,
                     contentDescription = "Delete question",

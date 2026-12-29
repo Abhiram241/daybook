@@ -16,7 +16,7 @@ class GeminiRequestTest {
 
     @Test fun listModelsKeyInHeaderNotUrl() {
         val r = buildListModelsRequest("SECRET")
-        assertNull(r.url.query)
+        assertEquals("pageSize=1000", r.url.query) // no key in the URL
         assertEquals("SECRET", r.header("x-goog-api-key"))
     }
 }

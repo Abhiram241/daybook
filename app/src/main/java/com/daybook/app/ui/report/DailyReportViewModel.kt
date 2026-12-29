@@ -63,6 +63,8 @@ data class DailyReportUiState(
      *  don't offer a provider you can't call). */
     val availableProviders: List<AiProviderId> = emptyList(),
     val selectedProvider: AiProviderId? = null,
+    /** Every provider's key/model state, for the shared AiProviderPicker (all providers listed). */
+    val providerStates: Map<AiProviderId, com.daybook.app.data.ai.AiProviderState> = emptyMap(),
     val selectedModel: String = "",
     val isGenerating: Boolean = false,
     val generationError: String? = null,
@@ -87,6 +89,7 @@ class DailyReportViewModel @Inject constructor(
     private val appSettingsRepository: AppSettingsRepository,
     private val aiKeyStore: AiKeyStore,
     private val privacyPrefs: com.daybook.app.data.PrivacyPrefs,
+    private val providerChoice: com.daybook.app.data.ai.AiProviderChoice,
     private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
@@ -154,8 +157,10 @@ class DailyReportViewModel @Inject constructor(
     ) { a, reportAndFingerprint, b, genErr ->
         @Suppress("UNCHECKED_CAST")
         val availableProviders = b[0] as List<AiProviderId>
-        val selectedProvider = (b[1] as AiProviderId?) ?: availableProviders.firstOrNull()
         val states = b[3] as Map<AiProviderId, com.daybook.app.data.ai.AiProviderState>
+        val selectedProvider = (b[1] as AiProviderId?)
+            ?: providerChoice.resolve(com.daybook.app.data.ai.AiProviderChoice.FEATURE_DAILY_REPORT, states)
+            ?: availableProviders.firstOrNull()
         val selectedModelRaw = b[2] as String
         val selectedModel = selectedModelRaw.ifBlank { selectedProvider?.let { states[it]?.model } ?: "" }
         val (report, currentSettingsFingerprint, hiddenSummary, hiddenChat) = reportAndFingerprint
@@ -168,6 +173,7 @@ class DailyReportViewModel @Inject constructor(
             report = report,
             availableProviders = availableProviders,
             selectedProvider = selectedProvider,
+            providerStates = states,
             selectedModel = selectedModel,
             isGenerating = genErr.first,
             generationError = genErr.second,
@@ -193,6 +199,7 @@ class DailyReportViewModel @Inject constructor(
     fun setPanel(panel: ReportPanel) { _panel.value = panel }
 
     fun selectProvider(id: AiProviderId) {
+        providerChoice.remember(com.daybook.app.data.ai.AiProviderChoice.FEATURE_DAILY_REPORT, id)
         _selectedProvider.value = id
         _selectedModel.value = ""
     }

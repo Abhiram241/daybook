@@ -23,7 +23,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.daybook.app.ui.components.DaybookTextField
 import com.daybook.app.ui.components.EmptyState
-import com.daybook.app.ui.components.SettingsGroup
+import com.daybook.app.ui.components.SettingsCard
+import com.daybook.app.ui.components.SettingsNote
+import com.daybook.app.ui.components.SettingsSectionLabel
+import com.daybook.app.ui.components.SettingsSwitchRow
 import com.daybook.app.ui.components.SettingsRowDivider
 import com.daybook.app.ui.components.TextLink
 import com.daybook.app.ui.icons.DaybookIcons
@@ -43,10 +46,7 @@ fun AiExclusionsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     SettingsSubScreen("Hidden from ${state.scopeLabel}", onNavigateBack) {
-        Text(
-            "Hide specific habits, reminders or individual entries from ${state.scopeLabel}.",
-            style = DaybookText.Caption, color = DaybookColors.TextMuted
-        )
+        SettingsNote("Hide specific habits, reminders or individual entries from ${state.scopeLabel}.")
         Spacer(Modifier.height(Spacing.listGap))
         DaybookTextField(
             value = state.query,
@@ -69,25 +69,21 @@ fun AiExclusionsScreen(
             EmptyState(icon = DaybookIcons.Lock, title = "No habits or reminders yet")
         } else {
             if (active.isNotEmpty()) {
-                SettingsGroup {
-                    Column(Modifier.padding(Spacing.cardInner)) {
-                        active.forEachIndexed { i, item ->
-                            if (i > 0) SettingsRowDivider()
-                            AiExclusionItemRow(item, state, viewModel)
-                        }
+                SettingsSectionLabel("Habits & reminders", subtitle = "${active.count { it.hiddenAll }} of ${active.size} fully hidden")
+                SettingsCard {
+                    active.forEachIndexed { i, item ->
+                        if (i > 0) SettingsRowDivider(indented = false)
+                        AiExclusionItemRow(item, state, viewModel)
                     }
                 }
             }
             if (archived.isNotEmpty()) {
                 Spacer(Modifier.height(Spacing.listGap))
-                Text("Archived", style = DaybookText.Caption, color = DaybookColors.TextMuted)
-                Spacer(Modifier.height(4.dp))
-                SettingsGroup {
-                    Column(Modifier.padding(Spacing.cardInner)) {
-                        archived.forEachIndexed { i, item ->
-                            if (i > 0) SettingsRowDivider()
-                            AiExclusionItemRow(item, state, viewModel)
-                        }
+                SettingsSectionLabel("Archived")
+                SettingsCard {
+                    archived.forEachIndexed { i, item ->
+                        if (i > 0) SettingsRowDivider(indented = false)
+                        AiExclusionItemRow(item, state, viewModel)
                     }
                 }
             }
@@ -103,29 +99,14 @@ private fun AiExclusionItemRow(
     viewModel: AiExclusionsViewModel
 ) {
     Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clickable { viewModel.toggleExpanded(item) }
-                .padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                item.label,
-                style = MaterialTheme.typography.bodyLarge,
-                color = DaybookColors.TextPrimary,
-                modifier = Modifier.weight(1f)
-            )
-            if (item.hiddenAll) {
-                Text("Hide all", style = DaybookText.Caption, color = DaybookColors.TextMuted)
-                Spacer(Modifier.width(8.dp))
-            }
-            Switch(
-                checked = item.hiddenAll,
-                onCheckedChange = { viewModel.toggleItem(item, it) }
-            )
-        }
+        SettingsSwitchRow(
+            icon = if (item.isHabit) com.daybook.app.ui.icons.ModeIcons.Check.current() else com.daybook.app.ui.icons.ModeIcons.Bell.current(),
+            title = item.label,
+            subtitle = if (state.expandedItemId == item.id) "Tap switch to hide all" else "Tap name to choose entries",
+            checked = item.hiddenAll,
+            onCheckedChange = { viewModel.toggleItem(item, it) },
+            modifier = Modifier.clickable { viewModel.toggleExpanded(item) }
+        )
         if (state.expandedItemId == item.id) {
             Column(Modifier.padding(start = 12.dp, bottom = 8.dp)) {
                 when {

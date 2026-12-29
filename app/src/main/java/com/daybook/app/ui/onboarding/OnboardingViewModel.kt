@@ -8,11 +8,24 @@ import com.daybook.app.data.AppSettingsRepository
 import com.daybook.app.data.FoodMedRepository
 import com.daybook.app.data.HabitRepository
 import com.daybook.app.data.HapticsPrefs
+import com.daybook.app.data.OccurrenceScheduler
+import com.daybook.app.data.model.FoodMedTask
+import com.daybook.app.data.model.Habit
+import com.daybook.app.data.model.HabitType
+import com.daybook.app.data.model.TaskType
+import com.daybook.app.ui.icons.Icons
+import com.daybook.app.ui.theme.AppMode
+import com.daybook.app.util.DateTimeUtils
+import java.time.LocalTime
+import java.util.UUID
 import com.daybook.app.ui.theme.AccentColor
 import com.daybook.app.ui.theme.DarkStyle
 import com.daybook.app.ui.theme.DEFAULT_CORNER_SCALE
 import com.daybook.app.ui.theme.FontChoice
 import com.daybook.app.ui.theme.LightStyle
+import com.daybook.app.ui.theme.canonicalThemeId
+import com.daybook.app.ui.theme.DAYBOOK_DEFAULT_THEME_ID
+import com.daybook.app.ui.theme.THEMES
 import com.daybook.app.ui.theme.ThemeMode
 import com.daybook.app.ui.theme.clampCornerScale
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -21,6 +34,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import com.daybook.app.util.stateInSafe
@@ -28,97 +42,147 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * UX overhaul item 1 — the first-run wizard rebuilt as a *teaching* flow inside the existing
- * shell. [NameAsk] is unchanged (shown only when no name was derivable from the Google profile).
- * [Teach] replaces the old marketing `FeatureTip` — each explains one loop and maps to a small,
- * in-app-rendered mock ([TeachIllustration]) so the picture always matches the live theme/accent/
- * font. [PermissionPrimer] explains the three permissions with optional inline "Allow" buttons.
- * [Ready] is the closing step with the skippable "Create your first habit" link.
+ * Interactive first-run flow. Core steps come first so a user can finish fast: Welcome (name,
+ * only when none is known), Look, first habit, first intake, a notification-buttons explainer
+ * with a tiny demo. Then four skippable "Discover" feature pages (Beast, Health Connect,
+ * Reports, AI help; "Skip the rest of the tour" jumps to [WizardStep.Permissions]) and finally
+ * the permissions step with the reason for each one.
  */
 sealed class WizardStep {
     data object NameAsk : WizardStep()
-    data class Teach(
-        val title: String,
-        val body: String,
-        val illustration: TeachIllustration
-    ) : WizardStep()
-    data object PermissionPrimer : WizardStep()
-    data object Ready : WizardStep()
+    /** Theme + Daybook/Beast flavour with a live preview. */
+    data object Look : WizardStep()
+    data object FirstHabit : WizardStep()
+    data object FirstIntake : WizardStep()
+    /** Explains each notification button; tap one on a demo item to see the effect. */
+    data object NotificationButtons : WizardStep()
+    /** Discover page: Beast Mode. */
+    data object DiscoverBeast : WizardStep()
+    /** Discover page: Health Connect. */
+    data object DiscoverHealth : WizardStep()
+    /** Discover page: Reports and insights. */
+    data object DiscoverReports : WizardStep()
+    /** Discover page: AI help and bring-your-own key. */
+    data object DiscoverAi : WizardStep()
+    /** Why-first permission rows plus the optional Health Connect row. */
+    data object Permissions : WizardStep()
 }
 
-/** The screen maps each of these to a cheap static mock built from real primitives. */
-enum class TeachIllustration { TODAY, MAKE_HABIT, INTAKE, SHADE, YOURS, STREAKS, PRIVACY }
-
-/**
- * UX refinement round (LD7) — 7 teaching cards, in order, copy shipped verbatim from
- * UX_REFINEMENT_PLAN.md §2.2. Was 5 steps; streaks and Journal now each get their own step.
- */
-val OnboardingTeachSteps: List<WizardStep.Teach> = listOf(
-    WizardStep.Teach(
-        "Today is home base",
-        "Today opens on a greeting and how many reminders are still open. The strip along the top " +
-            "switches days — tap any past day to log something you missed. Tap the month name for the " +
-            "full calendar. Two cards track today's habit and intake progress.",
-        TeachIllustration.TODAY
-    ),
-    WizardStep.Teach(
-        "Habits, four ways",
-        "Add a habit from the Habits tab. Individual reminds you at each time you set. " +
-            "Batch rolls several small habits into one evening check-in. Ongoing just counts " +
-            "the days since you started, with no reminders. Journal asks you a short set of " +
-            "questions each time. You pick the days, the times, and how long a snooze lasts.",
-        TeachIllustration.MAKE_HABIT
-    ),
-    WizardStep.Teach(
-        "Intake: what you actually had",
-        "Intake reminders ask \"what did you have?\" and save your reply as the log — type it on the " +
-            "card or straight from the notification. Use it for meals, medication, water, anything you " +
-            "want a record of. Mark a food as a red flag and Daybook builds a diary of possible triggers.",
-        TeachIllustration.INTAKE
-    ),
-    WizardStep.Teach(
-        "Journalling",
-        "A Journal habit turns a check-in into a few written prompts — \"How did you sleep?\", " +
-            "\"What's on your mind?\". Answers are saved per day, and you can read the whole thread back " +
-            "from the habit's detail screen. Edit the questions whenever you like.",
-        TeachIllustration.INTAKE // LD8 — reused, no new JOURNAL mock
-    ),
-    WizardStep.Teach(
-        "Reminders that follow up",
-        "Every reminder lands as a notification with buttons: Complete or Skip for habits; " +
-            "Reply, Skip or Snooze for intake. Anything you don't answer keeps nudging on " +
-            "the snooze interval until you do. Quiet hours hold reminders back and release them " +
-            "later — nothing is dropped.",
-        TeachIllustration.SHADE
-    ),
-    WizardStep.Teach(
-        "Streaks",
-        "Each habit counts consecutive days done. The flame on Today shows your best current run; " +
-            "a habit's detail screen shows its full history. A missed day resets it. Not your thing? " +
-            "Turn the flame off in Settings → Today & calendar.",
-        TeachIllustration.STREAKS
-    ),
-    WizardStep.Teach(
-        "Yours, private, and backed up",
-        "Pick an accent colour, a font, a light or dark look with a background style, and choose " +
-            "which tabs show — all in Settings → Appearance. Everything is stored on your device " +
-            "first. Signing in mirrors an encrypted copy to your account, so a new phone picks up " +
-            "where you left off. Add a PIN or fingerprint lock in Settings → Privacy & lock.",
-        TeachIllustration.PRIVACY
-    )
+/** Everything after the optional [WizardStep.NameAsk]; also the "Replay the tour" list. */
+val OnboardingTourSteps: List<WizardStep> = listOf(
+    WizardStep.Look,
+    WizardStep.FirstHabit,
+    WizardStep.FirstIntake,
+    WizardStep.NotificationButtons,
+    WizardStep.DiscoverBeast,
+    WizardStep.DiscoverHealth,
+    WizardStep.DiscoverReports,
+    WizardStep.DiscoverAi,
+    WizardStep.Permissions
 )
 
-/** The tour portion (everything after an optional [WizardStep.NameAsk]). */
-val OnboardingTourSteps: List<WizardStep> =
-    OnboardingTeachSteps + WizardStep.PermissionPrimer + WizardStep.Ready
+/** The skippable feature pages ("Discover"). */
+fun isDiscoverStep(step: WizardStep): Boolean = when (step) {
+    WizardStep.DiscoverBeast, WizardStep.DiscoverHealth,
+    WizardStep.DiscoverReports, WizardStep.DiscoverAi -> true
+    else -> false
+}
+
+/** Pure: index "Skip the rest of the tour" jumps to (the Permissions step), or the last index. Tested. */
+fun skipTourTarget(steps: List<WizardStep>): Int =
+    steps.indexOf(WizardStep.Permissions).takeIf { it >= 0 } ?: (steps.size - 1).coerceAtLeast(0)
+
+/** Short human name of a step, for the progress label and the Settings step-state viewer. */
+fun wizardStepName(step: WizardStep): String = when (step) {
+    WizardStep.NameAsk -> "Welcome"
+    WizardStep.Look -> "Look"
+    WizardStep.FirstHabit -> "First habit"
+    WizardStep.FirstIntake -> "First intake"
+    WizardStep.NotificationButtons -> "Notification buttons"
+    WizardStep.DiscoverBeast -> "Beast Mode"
+    WizardStep.DiscoverHealth -> "Health Connect"
+    WizardStep.DiscoverReports -> "Reports"
+    WizardStep.DiscoverAi -> "AI help"
+    WizardStep.Permissions -> "Permissions"
+}
+
+enum class OnbKind { HABIT, INTAKE }
+enum class OnbStatus { PENDING, DONE, SKIPPED, SNOOZED }
+
+/**
+ * One item created during onboarding. [time] is null for an untimed ("Anytime") habit. Real mode
+ * also persists it; preview/replay keeps only this.
+ */
+data class OnbItem(
+    val id: String,
+    val title: String,
+    val time: LocalTime?,
+    val kind: OnbKind,
+    val iconKey: String,
+    val status: OnbStatus = OnbStatus.PENDING
+)
+
+data class OnbSuggestion(val label: String, val iconKey: String, val time: LocalTime, val intakeType: TaskType = TaskType.FOOD)
+
+/** The Food / Medicine / Supplement selector of the intake step. Supplements are stored as MED. */
+enum class IntakeKind(val label: String, val taskType: TaskType, val hint: String, val defaultIcon: String) {
+    FOOD("Food", TaskType.FOOD, "e.g. Breakfast", Icons.MEAL),
+    MEDICINE("Medicine", TaskType.MED, "e.g. Morning meds", Icons.MEDICATION),
+    SUPPLEMENT("Supplement", TaskType.MED, "e.g. Vitamin D", Icons.VITAMINS)
+}
+
+val HabitSuggestions: List<OnbSuggestion> = listOf(
+    OnbSuggestion("Drink water", Icons.WATER, LocalTime.of(10, 0)),
+    OnbSuggestion("Stretch", Icons.RUN, LocalTime.of(7, 30)),
+    OnbSuggestion("Read", Icons.BOOK, LocalTime.of(21, 0)),
+    OnbSuggestion("Meditate", Icons.MEDITATE, LocalTime.of(7, 0))
+)
+
+/** Suggestion chips for each [IntakeKind]. */
+fun intakeSuggestions(kind: IntakeKind): List<OnbSuggestion> = when (kind) {
+    IntakeKind.FOOD -> listOf(
+        OnbSuggestion("Breakfast", Icons.BREAKFAST, LocalTime.of(8, 0), TaskType.FOOD),
+        OnbSuggestion("Lunch", Icons.LUNCH, LocalTime.of(13, 0), TaskType.FOOD),
+        OnbSuggestion("Dinner", Icons.DINNER, LocalTime.of(19, 30), TaskType.FOOD),
+        OnbSuggestion("Snack", Icons.SNACK, LocalTime.of(16, 30), TaskType.FOOD)
+    )
+    IntakeKind.MEDICINE -> listOf(
+        OnbSuggestion("Morning meds", Icons.MEDICATION, LocalTime.of(8, 0), TaskType.MED),
+        OnbSuggestion("After-food meds", Icons.PILL, LocalTime.of(14, 0), TaskType.MED)
+    )
+    IntakeKind.SUPPLEMENT -> listOf(
+        OnbSuggestion("Vitamin D", Icons.VITAMINS, LocalTime.of(9, 0), TaskType.MED),
+        OnbSuggestion("Omega-3", Icons.VITAMINS, LocalTime.of(9, 30), TaskType.MED),
+        OnbSuggestion("Protein", Icons.VITAMINS, LocalTime.of(17, 0), TaskType.MED)
+    )
+}
+
+val IntakeSuggestions: List<OnbSuggestion> = IntakeKind.entries.flatMap { intakeSuggestions(it) }
+
+/** Pure: append [item] (ignored when the title is blank), keeping the list ordered by time. Tested. */
+fun addOnbItem(items: List<OnbItem>, item: OnbItem): List<OnbItem> =
+    if (item.title.isBlank()) items else (items + item).sortedWith(compareBy<OnbItem, LocalTime?>(nullsLast()) { it.time })
+
+/** Pure: set one item's status. Tested. */
+fun replyOnbItem(items: List<OnbItem>, id: String, status: OnbStatus): List<OnbItem> =
+    items.map { if (it.id == id) it.copy(status = status) else it }
+
+/** Snapshot of the running wizard, observed by Settings > About > Onboarding test tools. */
+data class WizardSnapshot(val mode: String, val index: Int, val names: List<String>)
+
+/** Process-wide latest wizard state (null when no wizard is composed). Debug/test aid only. */
+object OnboardingStateTracker {
+    private val _state = MutableStateFlow<WizardSnapshot?>(null)
+    val state: StateFlow<WizardSnapshot?> = _state.asStateFlow()
+    internal fun publish(s: WizardSnapshot?) { _state.value = s }
+}
 
 /**
  * The step list for this wizard session: [WizardStep.NameAsk] is included only when no name
  * could be silently derived from the Google profile. Pure — see `WizardStepTest`.
  */
 fun buildWizardSteps(hasAutoDerivedName: Boolean): List<WizardStep> =
-    if (hasAutoDerivedName) OnboardingTourSteps else listOf(WizardStep.NameAsk) + OnboardingTourSteps
-
+    (if (hasAutoDerivedName) emptyList() else listOf(WizardStep.NameAsk)) + OnboardingTourSteps
 /**
  * Phase 3 — whether calling `next()` from [currentStep] (0-based, out of [stepCount] total steps)
  * should end the wizard (true, already on the last step) or merely advance it (false). Pure —
@@ -155,7 +219,8 @@ class OnboardingViewModel @Inject constructor(
     private val settingsRepository: AppSettingsRepository,
     private val habitRepository: HabitRepository,
     private val foodMedRepository: FoodMedRepository,
-    private val hapticsPrefs: HapticsPrefs
+    private val hapticsPrefs: HapticsPrefs,
+    private val occurrenceScheduler: OccurrenceScheduler
 ) : ViewModel() {
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -187,11 +252,94 @@ class OnboardingViewModel @Inject constructor(
     private val _reviewMode = MutableStateFlow(false)
     val reviewMode: StateFlow<Boolean> = _reviewMode.asStateFlow()
 
-    private val _steps = MutableStateFlow<List<WizardStep>>(buildWizardSteps(hasAutoDerivedName = false))
+    /** True for the full-flow preview from Settings: every step shows, nothing is persisted. */
+    private val _previewMode = MutableStateFlow(false)
+    val previewMode: StateFlow<Boolean> = _previewMode.asStateFlow()
+
+    /** Empty until [configure]/[configureReview]/[configurePreview] runs, so the screen can show
+     *  a neutral background instead of flashing a NameAsk first frame (replay used to do that). */
+    private val _steps = MutableStateFlow<List<WizardStep>>(emptyList())
     val steps: StateFlow<List<WizardStep>> = _steps.asStateFlow()
 
     private val _currentStep = MutableStateFlow(0)
     val currentStep: StateFlow<Int> = _currentStep.asStateFlow()
+
+    private var originalThemeIds: Map<AppMode, String>? = null
+    private val touchedModes = mutableSetOf<AppMode>()
+
+    /** Items created in this session. Real first-run also persists them; preview/replay never does. */
+    private val _items = MutableStateFlow<List<OnbItem>>(emptyList())
+    val items: StateFlow<List<OnbItem>> = _items.asStateFlow()
+
+    private fun rememberOriginalThemes() {
+        safeLaunch {
+            originalThemeIds = runCatching {
+                AppMode.entries.associateWith { settingsRepository.observeThemeId(it).first() }
+            }.getOrNull()
+        }
+    }
+
+    fun addHabit(title: String, time: LocalTime?, iconKey: String) {
+        val t = title.trim()
+        if (t.isBlank()) return
+        val item = OnbItem(UUID.randomUUID().toString(), t, time, OnbKind.HABIT, iconKey)
+        _items.value = addOnbItem(_items.value, item)
+        if (!persists) return
+        safeLaunch {
+            try {
+                val habit = Habit(
+                    id = item.id, title = t, iconKey = iconKey,
+                    // Same as the Add Habit form for an untimed habit: empty times list.
+                    timesJson = DateTimeUtils.timesToJson(listOfNotNull(time)),
+                    activeDaysJson = "", type = HabitType.INDIVIDUAL
+                )
+                habitRepository.save(habit)
+                occurrenceScheduler.syncHabit(habit.id)
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                _errorMessage.value = "Could not save habit: ${e.message}"
+            }
+        }
+    }
+
+    fun addIntake(title: String, time: LocalTime, iconKey: String, type: TaskType) {
+        val t = title.trim()
+        if (t.isBlank()) return
+        val item = OnbItem(UUID.randomUUID().toString(), t, time, OnbKind.INTAKE, iconKey)
+        _items.value = addOnbItem(_items.value, item)
+        if (!persists) return
+        safeLaunch {
+            try {
+                val task = FoodMedTask(
+                    id = item.id, label = t, type = type, iconKey = iconKey,
+                    timesJson = DateTimeUtils.timesToJson(listOf(time)),
+                    activeDaysJson = ""
+                )
+                foodMedRepository.save(task)
+                occurrenceScheduler.syncTask(task.id)
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                _errorMessage.value = "Could not save reminder: ${e.message}"
+            }
+        }
+    }
+
+    /** Mock-notification action: only changes the in-memory item (teaches the buttons). */
+    fun reply(id: String, status: OnbStatus) { _items.value = replyOnbItem(_items.value, id, status) }
+
+    private fun publish() {
+        val list = _steps.value
+        if (list.isEmpty()) { OnboardingStateTracker.publish(null); return }
+        val mode = when { _previewMode.value -> "preview"; _reviewMode.value -> "tour"; else -> "first run" }
+        OnboardingStateTracker.publish(WizardSnapshot(mode, _currentStep.value, list.map(::wizardStepName)))
+    }
+
+    override fun onCleared() {
+        OnboardingStateTracker.publish(null)
+        super.onCleared()
+    }
 
     private val _nameInput = MutableStateFlow("")
     val nameInput: StateFlow<String> = _nameInput.asStateFlow()
@@ -211,6 +359,7 @@ class OnboardingViewModel @Inject constructor(
         configured = true
         _steps.value = buildWizardSteps(hasAutoDerivedName = derivedName != null)
         if (derivedName != null) _nameInput.value = derivedName
+        publish()
     }
 
     /**
@@ -224,7 +373,42 @@ class OnboardingViewModel @Inject constructor(
         _reviewMode.value = true
         _steps.value = OnboardingTourSteps
         _currentStep.value = 0
+        rememberOriginalThemes()
+        publish()
     }
+
+    /**
+     * Full flow (name, theme, tour, permissions, ready) exactly as a fresh install sees it, but
+     * non-persisting: name, completed flag and theme-seen flag are never written. The theme the
+     * user had on entry is restored by [restorePreviewTheme] since the picker applies live.
+     */
+    fun configurePreview() {
+        if (configured) return
+        configured = true
+        _previewMode.value = true
+        _steps.value = buildWizardSteps(hasAutoDerivedName = false)
+        _currentStep.value = 0
+        rememberOriginalThemes()
+        publish()
+    }
+
+    /** Puts back the themes that were active before a replay/preview started (picker applies live). */
+    fun restorePreviewTheme() {
+        if (!persists) {
+            val orig = originalThemeIds ?: return
+            originalThemeIds = null
+            val modes = touchedModes.toList()
+            touchedModes.clear()
+            viewModelScope.launch { modes.forEach { m -> orig[m]?.let { settingsRepository.setThemeId(m, it) } } }
+        }
+    }
+
+    /** Steps back one card. No-op on the first step. */
+    fun back() {
+        if (_currentStep.value > 0) { _currentStep.value -= 1; publish() }
+    }
+
+    private val persists: Boolean get() = !_reviewMode.value && !_previewMode.value
 
     /**
      * Advances the wizard, or — from the last step — ends it via [completeOnboarding]. In review
@@ -233,16 +417,46 @@ class OnboardingViewModel @Inject constructor(
      */
     fun next() {
         if (isLastWizardStep(_currentStep.value, _steps.value.size)) {
-            if (!_reviewMode.value) completeOnboarding(_nameInput.value)
+            if (persists) completeOnboarding(_nameInput.value)
         } else {
             _currentStep.value += 1
+            publish()
         }
+    }
+
+    /** "Skip the rest of the tour": jumps to the Permissions step. */
+    fun skipTour() {
+        val target = skipTourTarget(_steps.value)
+        if (target > _currentStep.value) { _currentStep.value = target; publish() }
     }
 
     /** Ends the wizard immediately, from any step, with whatever name is currently known. */
     fun skip() {
-        if (!_reviewMode.value) completeOnboarding(_nameInput.value)
+        if (persists) completeOnboarding(_nameInput.value)
     }
+
+    /** Theme redesign — the active theme id (palette id or "system"); old values resolve to the default. */
+    val themeId: StateFlow<String> = settingsRepository.observeSettings()
+        .map { canonicalThemeId(it.themeId) }
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), DAYBOOK_DEFAULT_THEME_ID)
+
+    /** True once the one-time theme popup has been shown. Starts true so it never flashes before the DB loads. */
+    val themeOnboardingSeen: StateFlow<Boolean> = settingsRepository.observeSettings()
+        .map { it.themeOnboardingSeen }
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    fun setThemeMode(mode: ThemeMode) { viewModelScope.launch { settingsRepository.setThemeMode(mode.storageKey) } }
+    fun setThemeId(id: String) { viewModelScope.launch { settingsRepository.setThemeId(id) } }
+
+    /** The palette id for each mode, so the Look step can edit Daybook and Beast independently. */
+    val beastThemeId: StateFlow<String> = settingsRepository.observeThemeId(AppMode.Beast)
+        .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), com.daybook.app.ui.theme.BEAST_DEFAULT_THEME_ID)
+
+    fun setThemeId(mode: AppMode, id: String) {
+        touchedModes.add(mode)
+        viewModelScope.launch { settingsRepository.setThemeId(mode, id) }
+    }
+    fun setThemeOnboardingSeen(seen: Boolean = true) { viewModelScope.launch { settingsRepository.setThemeOnboardingSeen(seen) } }
 
     /** Drives the app-wide accent; re-emits whenever the setting changes. */
     val accentColor: StateFlow<AccentColor> = settingsRepository.observeSettings()
@@ -354,6 +568,9 @@ class OnboardingViewModel @Inject constructor(
             try {
                 settingsRepository.setUserName(name.trim())
                 settingsRepository.setOnboardingCompleted(true)
+                // The wizard's own theme step replaces the one-time "Pick a look" sheet; without
+                // this a fresh install saw both (sheet re-popped on the Today screen).
+                settingsRepository.setThemeOnboardingSeen(true)
                 _onboardingCompleted.value = true
             } catch (e: Exception) {
                 _errorMessage.value = "Failed to complete onboarding: ${e.message}"

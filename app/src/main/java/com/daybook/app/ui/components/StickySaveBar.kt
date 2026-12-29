@@ -32,8 +32,8 @@ fun StickySaveBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(0f to Color.Transparent, 0.4f to DaybookColors.Bg))
-            .padding(start = Spacing.screenH, end = Spacing.screenH, top = 20.dp)
+            .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to DaybookColors.Bg))
+            .padding(start = Spacing.screenH, end = Spacing.screenH, top = 28.dp)
             .navigationBarsPadding()
             .imePadding()
     ) {

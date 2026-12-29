@@ -32,10 +32,12 @@ import com.daybook.app.ui.components.DaybookTextField
 import com.daybook.app.ui.components.FormGroup
 import com.daybook.app.ui.components.GhostButton
 import com.daybook.app.ui.components.PrimaryButton
-import com.daybook.app.ui.components.SectionHeader
+import com.daybook.app.ui.components.SettingsSectionLabel
 import com.daybook.app.ui.components.SettingsGroup
 import com.daybook.app.ui.components.SettingsRow
+import com.daybook.app.ui.components.SettingsNavRow
 import com.daybook.app.ui.components.SettingsRowDivider
+import com.daybook.app.ui.components.SettingsSwitchRow
 import com.daybook.app.ui.icons.DaybookIcons
 import com.daybook.app.ui.theme.DaybookColors
 import com.daybook.app.ui.theme.DaybookText
@@ -149,7 +151,7 @@ fun DailyReportAiSettingsScreen(
 
     SettingsSubScreen("Daily Report AI", guardedBack) {
         // ---------------------------------------------------------------- AI Summary
-        SectionHeader(
+        SettingsSectionLabel(
             "Summary instructions",
             subtitle = "Added to every AI Summary request."
         )
@@ -163,7 +165,7 @@ fun DailyReportAiSettingsScreen(
         )
 
         Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader(
+        SettingsSectionLabel(
             "What the AI Summary can see",
             subtitle = "Turn a category off to leave it out of the AI Summary. The report page " +
                 "itself is never affected."
@@ -175,7 +177,7 @@ fun DailyReportAiSettingsScreen(
 
         // ---------------------------------------------------------------- Chat
         Spacer(Modifier.height(Spacing.sectionGap))
-        SectionHeader(
+        SettingsSectionLabel(
             "Chat instructions",
             subtitle = "Sent at the start of every chat. Separate from the Summary instructions."
         )
@@ -189,20 +191,20 @@ fun DailyReportAiSettingsScreen(
         )
 
         Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader(
+        SettingsSectionLabel(
             "Chat date range",
             subtitle = "By default, chat only sees the day you're viewing. Pick a range to let it " +
                 "see more history."
         )
         SettingsGroup {
-            SettingsRow(
+            SettingsNavRow(
                 icon = DaybookIcons.Clock,
                 title = "From",
                 subtitle = startDate?.format(dateFmt) ?: "Not set · using the day you're viewing",
                 onClick = { showStartPicker = true }
             )
             SettingsRowDivider()
-            SettingsRow(
+            SettingsNavRow(
                 icon = DaybookIcons.Clock,
                 title = "To",
                 subtitle = endDate?.format(dateFmt) ?: "Not set · using the day you're viewing",
@@ -221,7 +223,7 @@ fun DailyReportAiSettingsScreen(
         }
 
         Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader(
+        SettingsSectionLabel(
             "What Chat can see",
             subtitle = "Separate from the AI Summary's categories above."
         )
@@ -232,19 +234,19 @@ fun DailyReportAiSettingsScreen(
 
         // ---------------------------------------------------------------- Privacy
         Spacer(Modifier.height(Spacing.sectionGap))
-        SectionHeader(
+        SettingsSectionLabel(
             "Privacy",
             subtitle = "Pick specific habits, reminders or individual entries to keep out of the AI."
         )
         SettingsGroup {
-            SettingsRow(
+            SettingsNavRow(
                 icon = DaybookIcons.Lock,
                 title = "Hidden from AI Summary",
                 subtitle = if (hiddenFromSummaryCount > 0) "$hiddenFromSummaryCount item(s) hidden" else "Nothing hidden",
                 onClick = { onOpenAiExclusions("SUMMARY") }
             )
             SettingsRowDivider()
-            SettingsRow(
+            SettingsNavRow(
                 icon = DaybookIcons.Lock,
                 title = "Hidden from Chat",
                 subtitle = if (hiddenFromChatCount > 0) "$hiddenFromChatCount item(s) hidden" else "Nothing hidden",
@@ -293,7 +295,8 @@ private fun PromptCard(
     onEdited: () -> Unit,
     onSave: () -> Unit
 ) {
-    FormGroup(title = null) {
+    com.daybook.app.ui.components.SettingsCard {
+      com.daybook.app.ui.components.SettingsContentRow {
         DaybookTextField(
             value = draft.text,
             onValueChange = {
@@ -340,6 +343,7 @@ private fun PromptCard(
                 modifier = Modifier.width(104.dp)
             )
         }
+      }
     }
 }
 
@@ -371,22 +375,27 @@ private fun CategoryToggleGroup(
     onToggle: (ReportCategory, Boolean) -> Unit
 ) {
     SettingsGroup {
-        Column(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.xs)) {
-            ReportCategory.entries.forEachIndexed { i, category ->
-                if (i > 0) HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
-                val checked = category in selected
-                val isLastOn = checked && selected.size == 1
-                SettingsToggleRow(
-                    label = category.displayLabel(),
-                    subtitle = if (isLastOn) "At least one category stays on" else null,
-                    checked = checked,
-                    enabled = !isLastOn,
-                    onCheckedChange = { on -> onToggle(category, on) },
-                    modifier = Modifier.padding(vertical = 4.dp)
-                )
-            }
+        ReportCategory.entries.forEachIndexed { i, category ->
+            if (i > 0) SettingsRowDivider()
+            val checked = category in selected
+            val isLastOn = checked && selected.size == 1
+            SettingsSwitchRow(
+                icon = category.icon(),
+                title = category.displayLabel(),
+                subtitle = if (isLastOn) "At least one category stays on" else null,
+                checked = checked,
+                enabled = !isLastOn,
+                onCheckedChange = { on -> onToggle(category, on) }
+            )
         }
     }
+}
+
+private fun ReportCategory.icon() = when (this) {
+    ReportCategory.WORKOUT -> DaybookIcons.DirectionsRun
+    ReportCategory.HEALTH -> DaybookIcons.Heart
+    ReportCategory.INTAKE -> DaybookIcons.Restaurant
+    ReportCategory.TODO -> DaybookIcons.Task
 }
 
 private fun ReportCategory.displayLabel(): String = when (this) {

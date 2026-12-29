@@ -57,6 +57,9 @@ data class CatalogExercise(
     val notes: String?
 )
 
+/** Steps (+ optional tips) shown in the exercise sheet's "How to" section. */
+data class ExerciseHowTo(val steps: List<String>, val tips: List<String>, val isOwn: Boolean)
+
 /** The routine editor's in-memory row (§3.4). Immutable, primitives only — no entity, no Flow. */
 data class RoutineExerciseDraft(
     val id: String,
@@ -169,6 +172,34 @@ class WorkoutRepository @Inject constructor(
     suspend fun resolveExercise(exerciseId: String): CatalogExercise? =
         database.exerciseDao().getById(exerciseId)?.toCatalogExercise()
             ?: exerciseCatalog.byId(exerciseId)?.toCatalogExercise()
+
+    /** "How to" content for an exercise: the user's/AI's own text (Room row `notes`, one step per
+     *  line) wins; otherwise the built-in RepDB steps + tips; otherwise null (caller shows the
+     *  empty state — never fabricated content). */
+    suspend fun howToFor(exerciseId: String): ExerciseHowTo? {
+        val own = database.exerciseDao().getById(exerciseId)?.notes
+            ?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        if (own.isNotEmpty()) return ExerciseHowTo(own, emptyList(), isOwn = true)
+        val b = exerciseCatalog.byId(exerciseId) ?: return null
+        if (b.howToSteps.isEmpty()) return null
+        return ExerciseHowTo(b.howToSteps, b.tips, isOwn = false)
+    }
+
+    /** Stores [text] (blank clears) in the exercise's `notes`; a builtin without a row forks one
+     *  in place, same as [archiveExercise]. */
+    suspend fun saveHowTo(exerciseId: String, text: String?) {
+        val clean = text?.trim()?.takeIf { it.isNotEmpty() }
+        val row = database.exerciseDao().getById(exerciseId)
+        if (row != null) { database.exerciseDao().insert(row.copy(notes = clean)); return }
+        val b = exerciseCatalog.byId(exerciseId) ?: return
+        database.exerciseDao().insert(
+            Exercise(
+                id = b.id, name = b.name, primaryMuscle = b.primaryMuscle.name,
+                equipment = b.equipment.name, trackingMode = b.trackingMode,
+                isArchived = false, source = "USER", createdAt = System.currentTimeMillis(), notes = clean
+            )
+        )
+    }
 
     /** The raw Room row only — never resolves a builtin. Used by the exercise form to preserve a
      *  custom row's own `createdAt`/`isArchived` on edit (§2.8) instead of rebuilding them. */
@@ -652,6 +683,7 @@ class WorkoutRepository @Inject constructor(
     // could otherwise clobber a `completed_at` toggle that lands between the cell reading its
     // snapshot and the commit.
     suspend fun setSetWeight(id: String, weightKg: Float?) = database.workoutDao().setWeightKg(id, weightKg)
+    suspend fun setSetType(id: String, setType: String) = database.workoutDao().setSetType(id, setType)
     suspend fun setSetReps(id: String, reps: Int?) = database.workoutDao().setReps(id, reps)
     suspend fun setSetDuration(id: String, durationSeconds: Int?) = database.workoutDao().setDurationSeconds(id, durationSeconds)
     suspend fun setSetDistance(id: String, distanceMeters: Float?) = database.workoutDao().setDistanceMeters(id, distanceMeters)

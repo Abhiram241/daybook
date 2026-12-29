@@ -1,5 +1,6 @@
 package com.daybook.app.ui
 
+import com.daybook.app.ui.theme.sheetColor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
@@ -42,7 +43,10 @@ fun ReminderTimesEditor(
     onRemove: (index: Int) -> Unit,
     modifier: Modifier = Modifier,
     // rec 1 (C2): null → follow the system 12h/24h preference; non-null → force it.
-    clock24h: Boolean? = null
+    clock24h: Boolean? = null,
+    // Habits optional-time round (plan §8): habits override the empty-state copy and button label.
+    emptyText: String = "Add at least one time",
+    addLabel: String = "Add time"
 ) {
     // null = closed, -1 = adding, >=0 = editing that index
     var editing by remember { mutableStateOf<Int?>(null) }
@@ -87,14 +91,14 @@ fun ReminderTimesEditor(
             }
         } else {
             Text(
-                "Add at least one time",
+                emptyText,
                 style = MaterialTheme.typography.bodySmall,
                 color = DaybookColors.TextMuted // finding 9 — real information, not decoration
             )
         }
 
         // v0.5.3 Phase 0: GhostButton no longer bakes fillMaxWidth — pass it here.
-        GhostButton(text = "Add time", onClick = { editing = -1 }, modifier = Modifier.fillMaxWidth())
+        GhostButton(text = addLabel, onClick = { editing = -1 }, modifier = Modifier.fillMaxWidth())
     }
 
     editing?.let { idx ->
@@ -219,7 +223,7 @@ fun DaybookDatePickerDialog(
                 showModeToggle = false,
                 title = null,
                 colors = DatePickerDefaults.colors(
-                    containerColor = DaybookColors.Surface,
+                    containerColor = com.daybook.app.ui.theme.T.sheetColor,
                     selectedDayContainerColor = accent,
                     todayDateBorderColor = accent,
                     todayContentColor = accent

@@ -1,5 +1,6 @@
 package com.daybook.app.ui.workout
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,8 +15,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,16 +34,17 @@ import com.daybook.app.data.workout.targetSummary
 import com.daybook.app.ui.components.BackHeader
 import com.daybook.app.ui.components.BottomSheetMenu
 import com.daybook.app.ui.components.CircleIconButton
+import com.daybook.app.ui.components.dragItem
 import com.daybook.app.ui.components.DaybookTextField
 import com.daybook.app.ui.components.EmptyState
 import com.daybook.app.ui.components.GhostButton
 import com.daybook.app.ui.components.SectionHeader
 import com.daybook.app.ui.components.SheetAction
-import com.daybook.app.ui.components.SoftCard
-import com.daybook.app.ui.components.StickySaveBar
+import com.daybook.app.ui.workout.beast.BeastCard
+import com.daybook.app.ui.workout.beast.BeastStickyBar
 import com.daybook.app.ui.icons.DaybookIcons
 import com.daybook.app.data.workout.MuscleGroup
-import com.daybook.app.ui.theme.CardTints
+import com.daybook.app.ui.workout.beast.BeastTints
 import com.daybook.app.ui.theme.DaybookColors
 import com.daybook.app.ui.theme.DaybookText
 import com.daybook.app.ui.theme.IconButtonSize
@@ -62,26 +62,47 @@ import com.daybook.app.ui.workout.beast.muscleTint
 fun RoutineEditScreen(
     onNavigateBack: () -> Unit,
     onPickExercise: () -> Unit,
+    onEditWithAi: (routineId: String) -> Unit = {},
     viewModel: RoutineEditViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val weightUnit by viewModel.weightUnit.collectAsStateWithLifecycle()
     var overflowFor by remember { mutableStateOf<RoutineExerciseDraft?>(null) }
     var targetsFor by remember { mutableStateOf<RoutineExerciseDraft?>(null) }
+    val swap by viewModel.swap.collectAsStateWithLifecycle()
+    // After "Edit with AI" the routine in the DB may have changed; re-read it when we come back.
+    var awaitingAi by remember { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        if (awaitingAi) { awaitingAi = false; viewModel.reload() }
+    }
 
     // §2.11 fix — `if (state.done) onNavigateBack()` used to run directly in the composable body,
     // which re-runs on every recomposition while `state.done` stays true; two recompositions
     // between the flip and the screen actually leaving the back stack could pop two entries.
     LaunchedEffect(state.done) { if (state.done) onNavigateBack() }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(com.daybook.app.ui.workout.beast.BeastPalette.groundBrush())) {
         Column(Modifier.fillMaxSize()) {
-            BackHeader(title = if (state.isEdit) "Edit routine" else "New routine", onBack = onNavigateBack)
+            BeastScreenHero(
+                title = if (state.isEdit) "Edit routine" else "New routine",
+                eyebrow = "Routine builder",
+                onBack = onNavigateBack,
+                stats = listOf(
+                    state.exercises.size.toString() to "Exercises",
+                    state.exercises.sumOf { it.targetSets ?: 0 }.toString() to "Target sets"
+                )
+            )
+            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+            val drag = com.daybook.app.ui.components.rememberDragReorder(
+                keys = state.exercises.map { it.id }, listState = listState
+            ) { from, to -> viewModel.moveExercise(from, to) }
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize().padding(horizontal = Spacing.screenH),
                 contentPadding = PaddingValues(bottom = 140.dp)
             ) {
                 item {
+                    Spacer(Modifier.height(16.dp))
                     DaybookTextField(value = state.name, onValueChange = viewModel::setName, label = "Name", placeholder = "e.g. Push day")
                     Spacer(Modifier.height(12.dp))
                     DaybookTextField(
@@ -89,12 +110,12 @@ fun RoutineEditScreen(
                         placeholder = "Anything to remember about this routine", singleLine = false, minLines = 2
                     )
                     Spacer(Modifier.height(16.dp))
-                    SectionHeader("Exercises")
+                    com.daybook.app.ui.workout.beast.BeastSectionLabel("Exercises", trailing = "${state.exercises.size}")
                 }
                 if (state.exercises.isEmpty()) {
                     item {
-                        EmptyState(
-                            icon = DaybookIcons.Category,
+                        BeastEmptyState(
+                            icon = com.daybook.app.ui.icons.ModeIcons.Dumbbell.bold,
                             title = "No exercises yet",
                             body = "Add the exercises you do in this routine, in the order you do them."
                         )
@@ -109,27 +130,34 @@ fun RoutineEditScreen(
                             trackingMode = mode,
                             muscle = muscle,
                             weightUnit = weightUnit,
-                            canMoveUp = index > 0,
-                            canMoveDown = index < state.exercises.lastIndex,
+                            drag = if (state.exercises.size > 1) drag else null,
                             onClick = { targetsFor = draft },
                             onOverflow = { overflowFor = draft },
-                            // §2.9 — wires up the previously-dead `RoutineEditViewModel.moveExercise`.
-                            onMoveUp = { viewModel.moveExercise(index, index - 1) },
-                            onMoveDown = { viewModel.moveExercise(index, index + 1) }
+                            dragKey = draft.id
                         )
                     }
                 }
                 item {
                     GhostButton(text = "+ Add exercise", onClick = onPickExercise, modifier = Modifier.fillMaxWidth())
+                    val aiRoutineId = viewModel.editingRoutineId
+                    if (aiRoutineId != null) {
+                        Spacer(Modifier.height(8.dp))
+                        GhostButton(
+                            text = "Edit with AI",
+                            onClick = { viewModel.saveThen { awaitingAi = true; onEditWithAi(aiRoutineId) } },
+                            enabled = state.name.isNotBlank() && !state.busy,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         }
-        StickySaveBar(modifier = Modifier.align(Alignment.BottomCenter).imePadding()) {
+        BeastStickyBar(modifier = Modifier.align(Alignment.BottomCenter).imePadding()) {
             if (state.rejectedMessage != null) {
                 Text(state.rejectedMessage!!, style = DaybookText.Caption, color = DaybookColors.Danger)
                 Spacer(Modifier.height(8.dp))
             }
-            com.daybook.app.ui.components.PrimaryButton(
+            com.daybook.app.ui.workout.BeastActionButton(
                 text = "Save routine",
                 onClick = viewModel::save,
                 enabled = state.name.isNotBlank() && !state.busy
@@ -143,9 +171,12 @@ fun RoutineEditScreen(
         onDismiss = { overflowFor = null },
         actions = listOfNotNull(
             overflowTarget?.let { SheetAction(Icons.Filled.MoreVert, "Set targets") { targetsFor = it; overflowFor = null } },
+            overflowTarget?.let { SheetAction(Icons.Filled.MoreVert, "Suggest swap") { viewModel.suggestSwap(it.id); overflowFor = null } },
             overflowTarget?.let { SheetAction(Icons.Filled.MoreVert, "Remove", destructive = true) { viewModel.removeExercise(it.id); overflowFor = null } }
         )
     )
+
+    swap?.let { sw -> SwapDialog(sw, viewModel) }
 
     val target = targetsFor
     if (target != null) {
@@ -168,37 +199,71 @@ private fun RoutineExerciseRow(
     trackingMode: String,
     muscle: MuscleGroup,
     weightUnit: WeightUnit,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
+    drag: com.daybook.app.ui.components.DragReorderState<String>?,
     onClick: () -> Unit,
     onOverflow: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit
+    dragKey: String
 ) {
     val tint = muscleTint(muscle)
-    SoftCard(tint = tint, onClick = onClick, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+    com.daybook.app.ui.workout.beast.BeastAccentCard(
+        hue = tint.accent, onClick = onClick,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            .let { if (drag != null) it.dragItem(drag, dragKey) else it }
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            if (drag != null) {
+                com.daybook.app.ui.components.DragHandle(drag, dragKey, tint = tint.onFillMuted)
+            }
             Column(Modifier.weight(1f)) {
-                Text(name, style = DaybookText.CardTitle, color = tint.onFill, maxLines = 1)
+                Text(name, style = DaybookText.CardTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = tint.onFill, maxLines = 1)
                 val summary = targetSummary(
                     draft.targetSets, draft.targetReps, draft.targetWeightKg,
                     draft.targetDurationSeconds, draft.targetDistanceMeters, trackingMode, weightUnit
                 )
                 Text(summary, style = DaybookText.Caption, color = tint.onFillMuted)
             }
-            // §2.9 — simple up/down move buttons: no drag-and-drop primitive exists anywhere else
-            // in this codebase, so this reorder affordance matches that rather than introducing one.
-            Column {
-                CircleIconButton(
-                    icon = Icons.Filled.KeyboardArrowUp, contentDescription = "Move up",
-                    onClick = onMoveUp, enabled = canMoveUp, size = IconButtonSize.Sm.dp
-                )
-                CircleIconButton(
-                    icon = Icons.Filled.KeyboardArrowDown, contentDescription = "Move down",
-                    onClick = onMoveDown, enabled = canMoveDown, size = IconButtonSize.Sm.dp
-                )
-            }
             CircleIconButton(icon = Icons.Filled.MoreVert, contentDescription = "More", onClick = onOverflow)
         }
     }
+}
+
+@Composable
+private fun SwapDialog(sw: RoutineEditViewModel.SwapState, vm: RoutineEditViewModel) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = vm::dismissSwap,
+        title = { Text("Swap ${sw.exerciseName}") },
+        text = {
+            Column {
+                when {
+                    sw.loading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.CircularProgressIndicator(Modifier.width(24.dp).height(24.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Text("Finding alternatives for the same muscle...", style = DaybookText.CardSubtitle)
+                    }
+                    sw.noKey -> Text("Add an AI key in Settings (AI Providers) to get suggestions.", style = DaybookText.CardSubtitle)
+                    sw.needsNotice -> Text(
+                        "The exercise name, its muscle and the names of exercises in this routine and your library are sent to your AI provider using your own API key.",
+                        style = DaybookText.CardSubtitle
+                    )
+                    sw.error != null -> Text(sw.error, style = DaybookText.CardSubtitle, color = DaybookColors.Danger)
+                    else -> sw.suggestions.forEach { sug ->
+                        androidx.compose.material3.TextButton(onClick = { vm.applySwap(sw.draftId, sug) }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(sug.name, style = DaybookText.CardTitle)
+                                val sub = (if (sug.match == null) "New exercise" else "In your library") + (sug.reason?.let { " - $it" } ?: "")
+                                Text(sub, style = DaybookText.Caption, color = DaybookColors.TextMuted)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            when {
+                sw.needsNotice -> androidx.compose.material3.TextButton(onClick = vm::acknowledgeSwapNotice) { Text("Continue") }
+                sw.error != null -> androidx.compose.material3.TextButton(onClick = { vm.suggestSwap(sw.draftId) }) { Text("Try again") }
+            }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = vm::dismissSwap) { Text("Close") } }
+    )
 }

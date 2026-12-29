@@ -121,6 +121,8 @@ class AddHabitViewModel @Inject constructor(
                     // doesn't use it would churn the definitions hash on every change.
                     timesJson = if (type == HabitType.INDIVIDUAL || type == HabitType.JOURNAL)
                         DateTimeUtils.timesToJson(times) else "",
+                    // Plan §8: INDIVIDUAL / JOURNAL with no time are untimed ("All day", no alarms).
+                    isUntimed = habitFormIsUntimed(type, times.size),
                     activeDaysJson = DateTimeUtils.daysToJson(activeDays),
                     isArchived = isArchived,
                     snoozeIntervalMinutes = snoozeIntervalMinutes,
@@ -202,7 +204,7 @@ class AddHabitViewModel @Inject constructor(
             val timeString = DateTimeUtils.formatTime(nextOccurrence.second)
             _nextReminderPreview.value = "$relativeDay at $timeString"
         } else {
-            _nextReminderPreview.value = "Set times and days to see preview"
+            _nextReminderPreview.value = HABIT_NO_REMINDER_TEXT
         }
     }
 }

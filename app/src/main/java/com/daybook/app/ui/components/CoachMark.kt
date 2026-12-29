@@ -1,5 +1,6 @@
 package com.daybook.app.ui.components
 
+import com.daybook.app.ui.theme.panel
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
@@ -58,11 +59,10 @@ fun BoxScope.NavCoachMark(
         Column(
             Modifier
                 .semantics { liveRegion = LiveRegionMode.Polite }
-                .shadow(2.dp, AppShapes.card, clip = false, ambientColor = Color.Black.copy(0.35f), spotColor = Color.Black.copy(0.35f))
-                .clip(AppShapes.card)
-                .background(DaybookColors.SurfaceElevated)
-                .border(1.dp, DaybookColors.Hairline, AppShapes.card)
-                .padding(Spacing.cardInner),
+                .panel(androidx.compose.foundation.shape.RoundedCornerShape(22.dp), level = 2)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(22.dp))
+                .border(1.dp, com.daybook.app.ui.theme.LocalAccent.current.copy(alpha = 0.45f), androidx.compose.foundation.shape.RoundedCornerShape(22.dp))
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(text, style = DaybookText.CardSubtitle, color = DaybookColors.TextPrimary, maxLines = 2)

@@ -1,5 +1,6 @@
 package com.daybook.app.ui.components
 
+import com.daybook.app.ui.theme.sheetColor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -50,9 +51,13 @@ fun BottomSheetMenu(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = state,
-        containerColor = DaybookColors.Surface,
-        shape = AppShapes.sheet
+        containerColor = com.daybook.app.ui.theme.glassFill(com.daybook.app.ui.theme.T.sheetColor, com.daybook.app.ui.theme.GlassArea.Sheets, blurred = com.daybook.app.ui.theme.GlassBlurSupported),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(width = 40.dp, height = 4.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(50)).background(DaybookColors.Outline))
+        }
     ) {
+        com.daybook.app.ui.theme.GlassWindowBlur()
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
             actions.forEach { action ->
                 Row(
@@ -63,13 +68,13 @@ fun BottomSheetMenu(
                             action.onClick()
                             onDismiss()
                         }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         Modifier
-                            .size(24.dp)
-                            .clip(AppShapes.tile)
+                            .size(36.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(11.dp))
                             .background(
                                 if (action.destructive) DaybookColors.Danger.copy(alpha = 0.16f)
                                 else DaybookColors.SurfaceElevated
@@ -80,7 +85,7 @@ fun BottomSheetMenu(
                             action.icon,
                             contentDescription = null,
                             tint = if (action.destructive) DaybookColors.Danger else DaybookColors.TextPrimary,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                     Spacer(Modifier.width(12.dp))

@@ -23,9 +23,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.daybook.app.ui.NavConfig
-import com.daybook.app.ui.components.SectionHeader
-import com.daybook.app.ui.components.SettingsGroup
-import com.daybook.app.ui.components.clickableImpl
+import com.daybook.app.ui.components.SettingsDropdownRow
+import com.daybook.app.ui.components.SettingsRowDivider
+import com.daybook.app.ui.components.SettingsSection
+import com.daybook.app.ui.components.SettingsSwitchRow
+import com.daybook.app.ui.components.SettingsValueRow
+import com.daybook.app.ui.icons.DaybookIcons
 import com.daybook.app.ui.theme.DaybookColors
 import com.daybook.app.ui.theme.DaybookText
 import com.daybook.app.ui.theme.LocalAccent
@@ -56,65 +59,43 @@ fun ColumnScope.NavigationLayoutSections(
         "report" to "Daily Report"
     )
 
-    SectionHeader("Layout", subtitle = "Which tab opens on launch, and which tabs show in the bottom bar.")
-    SettingsGroup {
-        Column(Modifier.padding(Spacing.cardInner)) {
-            Text("Default tab", style = DaybookText.Caption, color = DaybookColors.TextMuted)
-            visible.forEachIndexed { i, route ->
-                if (i > 0) HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickableImpl(remember(route) { MutableInteractionSource() }) {
-                            viewModel.setDefaultLandingTab(route)
-                        }
-                        .padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        labelFor[route] ?: route,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = DaybookColors.TextPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (effectiveLanding == route) {
-                        Icon(MI.Filled.Check, contentDescription = "Selected", tint = LocalAccent.current, modifier = Modifier.size(20.dp))
-                    }
-                }
-            }
-        }
+    SettingsSection("Layout", subtitle = "Which tab opens on launch, and which tabs show in the bottom bar.") {
+        SettingsDropdownRow(
+            icon = DaybookIcons.Category,
+            title = "Default tab",
+            subtitle = "The tab Daybook opens on launch.",
+            options = visible.map { it to (labelFor[it] ?: it) },
+            selectedKey = effectiveLanding,
+            onSelect = viewModel::setDefaultLandingTab
+        )
     }
 
-    SectionHeader(
+    SettingsSection(
         "Show tabs",
-        subtitle = "Turn a tab off to hide it from the bottom bar. Today is always shown.",
-        modifier = Modifier.padding(top = Spacing.listGap)
-    )
-    SettingsGroup {
-        Column(Modifier.padding(Spacing.cardInner), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            // Today — locked.
-            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Today", style = MaterialTheme.typography.bodyLarge, color = DaybookColors.TextPrimary, modifier = Modifier.weight(1f))
-                Text("Always shown", style = DaybookText.Caption, color = DaybookColors.TextMuted)
-            }
-            HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
-            SettingsToggleRow(
-                label = "Show Habits tab",
-                checked = "routines" in visible,
-                onCheckedChange = { viewModel.setNavTabs(NavConfig.toggleRoute(navTabs, "routines")) }
-            )
-            HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
-            SettingsToggleRow(
-                label = "Show Intake tab",
-                checked = "foodmed" in visible,
-                onCheckedChange = { viewModel.setNavTabs(NavConfig.toggleRoute(navTabs, "foodmed")) }
-            )
-            HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
-            SettingsToggleRow(
-                label = "Show Daily Report tab",
-                checked = "report" in visible,
-                onCheckedChange = { viewModel.setNavTabs(NavConfig.toggleRoute(navTabs, "report")) }
-            )
-        }
+        subtitle = "Turn a tab off to hide it from the bottom bar. Today is always shown."
+    ) {
+        // Today is locked.
+        SettingsValueRow(icon = DaybookIcons.Star, title = "Today", value = "Always shown")
+        SettingsRowDivider()
+        SettingsSwitchRow(
+            icon = DaybookIcons.Task,
+            title = "Show Habits tab",
+            checked = "routines" in visible,
+            onCheckedChange = { viewModel.setNavTabs(NavConfig.toggleRoute(navTabs, "routines")) }
+        )
+        SettingsRowDivider()
+        SettingsSwitchRow(
+            icon = DaybookIcons.Restaurant,
+            title = "Show Intake tab",
+            checked = "foodmed" in visible,
+            onCheckedChange = { viewModel.setNavTabs(NavConfig.toggleRoute(navTabs, "foodmed")) }
+        )
+        SettingsRowDivider()
+        SettingsSwitchRow(
+            icon = DaybookIcons.BarChart,
+            title = "Show Daily Report tab",
+            checked = "report" in visible,
+            onCheckedChange = { viewModel.setNavTabs(NavConfig.toggleRoute(navTabs, "report")) }
+        )
     }
 }

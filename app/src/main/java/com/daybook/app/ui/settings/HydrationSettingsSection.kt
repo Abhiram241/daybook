@@ -36,9 +36,13 @@ import com.daybook.app.data.hydration.HydrationIntakeSync
 import com.daybook.app.data.hydration.HydrationRepository
 import com.daybook.app.data.hydration.HydrationUnits
 import com.daybook.app.data.model.AppSettings
-import com.daybook.app.ui.components.FormGroup
+import com.daybook.app.ui.components.SettingsContentRow
+import com.daybook.app.ui.components.SettingsRowDivider
+import com.daybook.app.ui.components.SettingsSection
+import com.daybook.app.ui.components.SettingsSwitchRow
+import com.daybook.app.ui.components.SettingsValueRow
+import com.daybook.app.ui.icons.DaybookIcons
 import com.daybook.app.ui.components.PrimaryButton
-import com.daybook.app.ui.components.SectionHeader
 import com.daybook.app.ui.components.UnitDropdown
 import com.daybook.app.ui.TimePickerDialog
 import com.daybook.app.ui.theme.DaybookColors
@@ -91,9 +95,9 @@ class HydrationSettingsViewModel @Inject constructor(
 }
 
 /**
- * Settings > Reminders & notifications > Hydration. Turning the habit on asks for Health Connect
- * "write hydration" access (the water is still saved in Daybook if that's denied). No reminders —
- * the habit is logged from its card on Today.
+ * Settings > Reminders & notifications > Hydration. Turning the reminder on asks for Health Connect
+ * "write hydration" access (the water is still saved in Daybook if that's denied). Water is
+ * logged from the Hydration card in Beast Mode; the toggle only controls the daily reminder.
  */
 @Composable
 fun HydrationSettingsSection(
@@ -108,14 +112,13 @@ fun HydrationSettingsSection(
     }
     val s = settings ?: return
 
-    Spacer(Modifier.height(Spacing.listGap))
-    SectionHeader(
+    SettingsSection(
         "Hydration",
-        subtitle = "A daily water habit on Today. It counts as done once you reach your goal."
-    )
-    FormGroup(title = null) {
-        SettingsToggleRow(
-            label = "Track hydration",
+        subtitle = "Log water from the Hydration card in Beast Mode. The reminder nudges you once a day."
+    ) {
+        SettingsSwitchRow(
+            icon = DaybookIcons.WaterDrop,
+            title = "Daily hydration reminder",
             checked = s.hydrationEnabled,
             onCheckedChange = { on ->
                 viewModel.setEnabled(on)
@@ -125,12 +128,7 @@ fun HydrationSettingsSection(
             }
         )
         if (s.hydrationEnabled) {
-            Spacer(Modifier.height(Spacing.sm))
-            HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
-            Spacer(Modifier.height(Spacing.md))
-
-            Text("Daily goal", style = DaybookText.Caption, color = DaybookColors.TextMuted)
-            Spacer(Modifier.height(6.dp))
+            SettingsRowDivider()
             var goalText by rememberSaveable(s.hydrationUnit) {
                 mutableStateOf(HydrationUnits.inputValue(s.hydrationGoalMl, s.hydrationUnit))
             }
@@ -139,57 +137,55 @@ fun HydrationSettingsSection(
             }
             val goalMl = HydrationUnits.toMl(goalText, s.hydrationUnit)
             val dirty = goalMl != null && goalMl != s.hydrationGoalMl
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
-            ) {
-                com.daybook.app.ui.components.DaybookTextField(
-                    value = goalText,
-                    onValueChange = { goalText = it.take(6) },
-                    label = null,
-                    placeholder = if (s.hydrationUnit == HydrationUnits.L) "2" else "2000",
-                    isError = goalText.isNotBlank() && goalMl == null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f)
-                )
-                UnitDropdown(
-                    options = listOf(HydrationUnits.ML to "ml", HydrationUnits.L to "L"),
-                    selectedKey = s.hydrationUnit,
-                    onSelect = viewModel::setUnit
-                )
-                PrimaryButton(
-                    text = "Save",
-                    onClick = { goalMl?.let(viewModel::setGoalMl) },
-                    enabled = dirty,
-                    modifier = Modifier.width(88.dp)
+            SettingsContentRow {
+                Text("Daily goal", style = DaybookText.Caption, color = DaybookColors.TextMuted)
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
+                ) {
+                    com.daybook.app.ui.components.DaybookTextField(
+                        value = goalText,
+                        onValueChange = { goalText = it.take(6) },
+                        label = null,
+                        placeholder = if (s.hydrationUnit == HydrationUnits.L) "2" else "2000",
+                        isError = goalText.isNotBlank() && goalMl == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                    UnitDropdown(
+                        options = listOf(HydrationUnits.ML to "ml", HydrationUnits.L to "L"),
+                        selectedKey = s.hydrationUnit,
+                        onSelect = viewModel::setUnit
+                    )
+                    PrimaryButton(
+                        text = "Save",
+                        onClick = { goalMl?.let(viewModel::setGoalMl) },
+                        enabled = dirty,
+                        modifier = Modifier.width(88.dp)
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "The ml / L choice is also used on the Beast Mode Hydration card.",
+                    style = DaybookText.Caption,
+                    color = DaybookColors.TextMuted
                 )
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "The ml / L choice is also used on the Today card.",
-                style = DaybookText.Caption,
-                color = DaybookColors.TextMuted
-            )
 
             // Owner feedback round 3 (2026-09-20) — Hydration-as-Intake: a configurable reminder
             // time, so it appears in the Intake tab and on Today at a set time like every other
             // intake item, instead of "no reminders" (its old behavior).
-            Spacer(Modifier.height(Spacing.md))
-            HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
-            Spacer(Modifier.height(Spacing.md))
+            SettingsRowDivider()
             var showTimePicker by rememberSaveable { mutableStateOf(false) }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Reminder time", style = androidx.compose.material3.MaterialTheme.typography.bodyLarge, color = DaybookColors.TextPrimary)
-                    Text("Appears in Intake and Today at this time each day.", style = DaybookText.Metadata, color = DaybookColors.TextMuted)
-                }
-                com.daybook.app.ui.components.GhostButton(
-                    text = DateTimeUtils.formatTime(DateTimeUtils.stringToTime(s.hydrationReminderTime), clock24h),
-                    onClick = { showTimePicker = true },
-                    modifier = Modifier.width(110.dp)
-                )
-            }
+            SettingsValueRow(
+                icon = DaybookIcons.Clock,
+                title = "Reminder time",
+                subtitle = "Reminder notification fires at this time each day.",
+                value = DateTimeUtils.formatTime(DateTimeUtils.stringToTime(s.hydrationReminderTime), clock24h),
+                onClick = { showTimePicker = true }
+            )
             if (showTimePicker) {
                 TimePickerDialog(
                     initial = DateTimeUtils.stringToTime(s.hydrationReminderTime),
@@ -199,33 +195,25 @@ fun HydrationSettingsSection(
                 )
             }
 
-            Spacer(Modifier.height(Spacing.md))
-            HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
-            Spacer(Modifier.height(Spacing.md))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Write to Health Connect", style = androidx.compose.material3.MaterialTheme.typography.bodyLarge, color = DaybookColors.TextPrimary)
-                    Text(
-                        when {
-                            !viewModel.healthConnectAvailable -> "Health Connect isn't available on this phone. Water is still saved in Daybook."
-                            granted -> "Allowed · each day's amount is copied to Health Connect"
-                            else -> "Not allowed · water is only saved in Daybook"
-                        },
-                        style = DaybookText.Metadata,
-                        color = if (granted) DaybookColors.Success else DaybookColors.Warning
-                    )
-                }
-                if (viewModel.healthConnectAvailable && !granted) {
-                    Spacer(Modifier.width(12.dp))
-                    PrimaryButton(
-                        text = "Allow",
-                        onClick = {
-                            runCatching { permissionLauncher.launch(setOf(HealthConnectHydrationWriter.WRITE_PERMISSION)) }
-                        },
-                        modifier = Modifier.width(88.dp)
-                    )
-                }
-            }
+            SettingsRowDivider()
+            SettingsValueRow(
+                icon = DaybookIcons.Heart,
+                title = "Write to Health Connect",
+                subtitle = when {
+                    !viewModel.healthConnectAvailable -> "Health Connect isn't available on this phone. Water is still saved in Daybook."
+                    granted -> "Each day's amount is copied to Health Connect."
+                    else -> "Not allowed: water is only saved in Daybook."
+                },
+                value = when {
+                    !viewModel.healthConnectAvailable -> "Unavailable"
+                    granted -> "Allowed"
+                    else -> "Allow"
+                },
+                valueColor = if (granted) DaybookColors.Success else DaybookColors.Warning,
+                onClick = if (viewModel.healthConnectAvailable && !granted) ({
+                    runCatching { permissionLauncher.launch(setOf(HealthConnectHydrationWriter.WRITE_PERMISSION)) }
+                }) else null
+            )
         }
     }
 }

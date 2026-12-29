@@ -47,6 +47,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Meditate timer: plain (non-media) foreground service, specialUse, so the silent timer ends on time
+         with the screen off. No audio plays while it runs. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <!-- Required so getSdkStatus() can see the provider on Android 13 and below (§6.2). -->
     <queries>
@@ -63,6 +66,11 @@
         </intent>
     </queries>
 
+    <!-- Home-screen launcher widgets (LauncherProvider): only apps signed with Daybook's key get this. -->
+    <permission
+        android:name="com.daybook.app.permission.LAUNCHER_DATA"
+        android:protectionLevel="signature" />
+
     <application
         android:name=".DaybookApplication"
         android:allowBackup="true"
@@ -78,7 +86,7 @@
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"
-            android:theme="@style/Theme.Daybook"
+            android:theme="@style/Theme.Daybook.Splash"
             android:windowSoftInputMode="adjustResize">
             <!-- adjustResize (not the OEM-default adjustPan): the app is edge-to-edge
                  (WindowCompat.setDecorFitsSystemWindows(window, false)) and relies on
@@ -167,6 +175,22 @@
             android:name=".stretch.android.StretchService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Meditate timer. Never exported; started only from a foreground UI tap. -->
+        <service
+            android:name=".ui.stretch.meditate.MeditateService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Silent countdown timer for a meditation session with a gentle end tone" />
+        </service>
+
+        <provider
+            android:name=".launcher.LauncherProvider"
+            android:authorities="${applicationId}.launcher"
+            android:exported="true"
+            android:permission="com.daybook.app.permission.LAUNCHER_DATA" />
 
     </application>
 </manifest>

@@ -116,7 +116,7 @@ interface StretchDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRuns(rows: List<StretchRun>)
 
-    @Query("SELECT * FROM stretch_runs ORDER BY started_at DESC")
+    @Query("SELECT * FROM stretch_runs ORDER BY started_at DESC, id DESC")
     fun observeRuns(): Flow<List<StretchRun>>
 
     @Query("SELECT * FROM stretch_runs ORDER BY started_at ASC")
@@ -153,4 +153,11 @@ interface StretchDao {
 
     @Query("DELETE FROM stretch_tombstones")
     suspend fun deleteAllTombstones()
+
+    // ---- library audit (merge/undo)
+    @Query("SELECT id FROM stretch_routine_items WHERE stretch_id = :stretchId")
+    suspend fun itemIdsForStretch(stretchId: String): List<String>
+
+    @Query("UPDATE stretch_routine_items SET stretch_id = :toId WHERE id IN (:ids)")
+    suspend fun setItemsStretchId(ids: List<String>, toId: String)
 }

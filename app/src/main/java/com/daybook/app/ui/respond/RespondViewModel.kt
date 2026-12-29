@@ -119,9 +119,7 @@ class RespondViewModel @Inject constructor(
                 _state.update {
                     it.copy(
                         title = habit?.title ?: "Reminder",
-                        scheduledTime = DateTimeUtils.formatTime(
-                            DateTimeUtils.timestampToLocalTime(occ.scheduledFor)
-                        ),
+                        scheduledTime = com.daybook.app.ui.components.habitScheduledTimeText(occ.scheduledFor, habit),
                         kind = Kind.HABIT,
                         streak = streak,
                         readOnly = resolved,

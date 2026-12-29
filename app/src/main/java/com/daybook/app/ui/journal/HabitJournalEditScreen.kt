@@ -1,5 +1,6 @@
 package com.daybook.app.ui.journal
 
+import com.daybook.app.ui.theme.themedScreenBg
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,10 @@ import com.daybook.app.ui.components.FormGroup
 import com.daybook.app.ui.components.PrimaryButton
 import com.daybook.app.ui.components.StickySaveBar
 import com.daybook.app.ui.theme.DaybookColors
+import com.daybook.app.ui.theme.CardTints
+import com.daybook.app.ui.components.*
+import com.daybook.app.ui.icons.ModeIcons
+import androidx.compose.foundation.layout.padding
 import com.daybook.app.ui.theme.DaybookText
 import com.daybook.app.ui.theme.Spacing
 
@@ -49,7 +54,7 @@ fun HabitJournalEditScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(DaybookColors.Bg)
+            .themedScreenBg()
     ) {
         BackHeader(title = state.title.ifBlank { "Entry" }, onBack = onNavigateBack)
 
@@ -67,16 +72,20 @@ fun HabitJournalEditScreen(
         ) {
             item {
                 BigHeadline(state.title.ifBlank { "Entry" })
-                Text(
-                    "Scheduled ${state.scheduledTime}",
-                    style = DaybookText.Metadata,
-                    color = DaybookColors.TextMuted
-                )
+                Spacer(Modifier.height(Spacing.xs))
+                SettingsCard {
+                    SettingsValueRow(
+                        icon = ModeIcons.Calendar.current(),
+                        title = "Logged entry",
+                        value = state.scheduledTime
+                    )
+                }
+                SettingsSectionLabel("Your answers", subtitle = "Edit any answer, then save.", modifier = Modifier.padding(top = Spacing.lg))
             }
             itemsIndexed(vm.fields) { index, field ->
-                FormGroup(title = null) {
-                    Text(field.question, style = DaybookText.CardTitle, color = DaybookColors.TextPrimary)
-                    Spacer(Modifier.height(8.dp))
+                SoftCard(tint = CardTints.Neutral, modifier = Modifier.fillMaxWidth()) {
+                    Text(field.question.uppercase(), style = DaybookText.Metadata, color = DaybookColors.TextMuted)
+                    Spacer(Modifier.height(Spacing.sm))
                     DaybookTextField(
                         value = field.answer,
                         onValueChange = { vm.onAnswerChange(index, it) },

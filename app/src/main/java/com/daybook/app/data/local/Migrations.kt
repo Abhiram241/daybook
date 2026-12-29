@@ -1084,6 +1084,34 @@ val MIGRATION_40_41 = object : Migration(40, 41) {
 }
 
 /**
+ * v42 (theme redesign, plan §10) — additive columns only: `app_settings.theme_id` ('LEGACY' for
+ * every existing user = today's look unchanged), `theme_onboarding_seen` / `hydration_moved_hint_seen`
+ * one-shot flags (0 = not yet shown), and `habits.is_untimed` (0 = every existing habit stays
+ * timed). Fresh installs get PARCHMENT / seen=1 from [com.daybook.app.data.AppSettingsRepository].
+ */
+val MIGRATION_41_42 = object : Migration(41, 42) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE app_settings ADD COLUMN theme_id TEXT NOT NULL DEFAULT 'LEGACY'")
+        db.execSQL("ALTER TABLE app_settings ADD COLUMN theme_onboarding_seen INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE app_settings ADD COLUMN hydration_moved_hint_seen INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE habits ADD COLUMN is_untimed INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+/**
+ * v43 (independent per-mode theming) — one additive column, `app_settings.beast_theme_id`, seeded from
+ * the existing `theme_id` so every upgrader's Beast Mode starts on exactly the palette it shows today
+ * (the two modes then diverge only when the user picks differently). Fresh installs get a vibrant default
+ * from [com.daybook.app.data.AppSettingsRepository].
+ */
+val MIGRATION_42_43 = object : Migration(42, 43) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE app_settings ADD COLUMN beast_theme_id TEXT NOT NULL DEFAULT 'FOLLOW'")
+        db.execSQL("UPDATE app_settings SET beast_theme_id = theme_id")
+    }
+}
+
+/**
  * DI-2 fix (AUDIT_2026-09-16.md) — the single source of truth for "every migration this app has
  * ever shipped, in order", shared by [com.daybook.app.di.DatabaseModule.provideDatabase] and the
  * instrumented `MigrationTest.fullOpenAtLatestVersion()`. Before this fix the two lists were
@@ -1100,5 +1128,6 @@ val ALL_MIGRATIONS: Array<Migration> = arrayOf(
     MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
     MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33,
     MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38,
-    MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41
+    MIGRATION_38_39, MIGRATION_39_40, MIGRATION_40_41, MIGRATION_41_42,
+    MIGRATION_42_43
 )

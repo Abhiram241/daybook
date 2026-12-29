@@ -71,3 +71,31 @@ fun scaledM3Shapes(scale: Float): Shapes {
 
 /** Provided by [DaybookTheme]; defaults to scale 1.0 so previews / tests keep today's look. */
 val LocalDaybookShapes = staticCompositionLocalOf { scaledAppShapes(DEFAULT_CORNER_SCALE) }
+
+/**
+ * Tube's categories draw their own corners ([Style.radius]/[Style.small]); the shared shape tokens follow the
+ * active style so every card, field, button and sheet agrees. `segmented` / `navPill` stay fixed (LD11).
+ */
+fun styleAppShapes(style: Style): DaybookShapeScheme {
+    val r = style.radius
+    val sm = style.small
+    fun top(d: androidx.compose.ui.unit.Dp) = RoundedCornerShape(topStart = d, topEnd = d)
+    val rounded = style == Style.Glass || style == Style.Aurora || style == Style.Soft
+    return DaybookShapeScheme(
+        card = RoundedCornerShape(r),
+        button = RoundedCornerShape(if (rounded) 24.dp else if (style == Style.Terminal) 6.dp else if (style == Style.Neon) 24.dp else 12.dp),
+        field = RoundedCornerShape(sm),
+        pill = RoundedCornerShape(sm),
+        tile = RoundedCornerShape(r),
+        sheet = top(r + 8.dp),
+        nav = top(r + 6.dp),
+        dialog = RoundedCornerShape(r + 4.dp),
+        segmented = RoundedCornerShape(50),
+        navPill = RoundedCornerShape(28.dp)
+    )
+}
+
+fun styleM3Shapes(style: Style): Shapes {
+    val a = styleAppShapes(style)
+    return Shapes(extraSmall = a.field, small = a.button, medium = a.card, large = a.dialog, extraLarge = RoundedCornerShape(style.radius + 8.dp))
+}

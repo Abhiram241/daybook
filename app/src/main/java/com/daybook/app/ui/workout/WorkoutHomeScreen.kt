@@ -4,7 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import com.daybook.app.ui.components.staggeredEnter
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
@@ -45,14 +49,24 @@ import com.daybook.app.ui.components.IconTile
 import com.daybook.app.ui.components.ScreenHeader
 import com.daybook.app.ui.components.SectionHeader
 import com.daybook.app.ui.components.SheetAction
-import com.daybook.app.ui.components.SoftCard
+import com.daybook.app.ui.workout.beast.BeastCard
 import com.daybook.app.ui.components.UndoSnack
 import com.daybook.app.ui.icons.DaybookIcons
-import com.daybook.app.ui.theme.CardTints
+import com.daybook.app.ui.workout.beast.BeastTints
 import com.daybook.app.ui.theme.DaybookColors
 import com.daybook.app.ui.theme.DaybookText
 import com.daybook.app.ui.theme.LocalAccent
+import com.daybook.app.ui.components.ringFraction
 import com.daybook.app.ui.workout.beast.BeastPalette
+import com.daybook.app.ui.workout.beast.BeastHeroHeader
+import com.daybook.app.ui.workout.beast.BeastHeroIconButton
+import com.daybook.app.ui.workout.beast.BeastSectionLabel
+import com.daybook.app.ui.workout.beast.BeastStatTile
+import com.daybook.app.ui.workout.beast.BeastAccentCard
+import com.daybook.app.ui.workout.beast.BeastColors
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import com.daybook.app.ui.workout.beast.BeastPrimaryButton
 import com.daybook.app.ui.workout.beast.BeastText
 import com.daybook.app.ui.workout.beast.StatGrid
@@ -69,6 +83,8 @@ fun WorkoutHomeScreen(
     onStartSession: (sessionId: String) -> Unit,
     onNewRoutine: () -> Unit,
     onEditRoutine: (routineId: String) -> Unit,
+    onBuildWithAi: () -> Unit = {},
+    onEditRoutineWithAi: (routineId: String) -> Unit = {},
     // Item 2 (BEAST_MODE_ROUND_2026-09-16_PLAN.md) — "Fix them" on the missing-details popup.
     onFixExerciseDetails: () -> Unit,
     viewModel: WorkoutHomeViewModel = hiltViewModel()
@@ -104,110 +120,119 @@ fun WorkoutHomeScreen(
 
     Box(Modifier.fillMaxSize().background(BeastPalette.groundBrush())) {
         Column(Modifier.fillMaxSize()) {
-            ScreenHeader(
+            BeastHeroHeader(
                 title = "Beast Mode",
-                subtitle = if (routines.isEmpty()) "No routines yet" else "${routines.size} routines",
-                actions = {
-                    // UI fix (owner review, build 50) — this was the visual outlier History/Health's
-                    // gears were matched TO in build 49 (size=40.dp, untinted); the owner now wants
-                    // it flipped the other way so all three Beast Mode gears look the same. Tonal/Lg
-                    // matches WorkoutHistoryScreen.kt's and HealthTabScreen.kt's gears exactly.
-                    com.daybook.app.ui.components.CircleIconButton(
-                        icon = Icons.Filled.Settings,
-                        contentDescription = "Beast Mode settings",
-                        onClick = onOpenWorkoutSettings,
-                        style = com.daybook.app.ui.components.CircleStyle.Tonal,
-                        size = com.daybook.app.ui.theme.IconButtonSize.Lg.dp
+                eyebrow = if (activeSession != null) "Workout in progress" else "Ready to lift?",
+                subtitle = if (routines.isEmpty()) "No routines yet" else "${routines.size} ${if (routines.size == 1) "routine" else "routines"}",
+                actions = { on ->
+                    com.daybook.app.ui.components.ModeSwitch(onHero = on)
+                    com.daybook.app.ui.workout.beast.BeastSettingsButton(onClick = onOpenWorkoutSettings, onHero = on)
+                },
+                content = { on ->
+                    val accentNow = LocalAccent.current
+                    val face = remember(accentNow) { BeastColors.buttonFace(accentNow) }
+                    HeroStartButton(
+                        text = if (activeSession != null) "Resume workout" else "Start an empty workout",
+                        onHero = on,
+                        accentInk = face.lo,
+                        onClick = {
+                            if (activeSession != null) activeSession?.let { onStartSession(it.id) }
+                            else viewModel.startEmptyWorkout()
+                        }
                     )
                 }
             )
             LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = contentPadding) {
                 item {
-                    // §3.3 item 3 / §4.1 — "This week" stat grid, above "My routines".
-                    StatGrid(
-                        items = listOf(
-                            StatGridItem(DaybookIcons.BarChart, formatVolume(weeklyStats.volumeKg, weightUnit), "Volume", CardTints.Mint),
-                            StatGridItem(workoutIcon, "${weeklyStats.workouts}", "Workouts", CardTints.SlateBlue),
-                            StatGridItem(DaybookIcons.Flame, "${weeklyStats.streakDays}", "Day streak", CardTints.Peach),
-                            StatGridItem(DaybookIcons.Star, "${weeklyStats.prs}", "PRs this week", CardTints.Butter)
-                        )
-                    )
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(18.dp))
+                    BeastSectionLabel("This week")
+                    // Vibrant 2x2 stat tiles (big numerals, hue-gradient plates).
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            BeastStatTile(formatVolume(weeklyStats.volumeKg, weightUnit), "Volume", BeastTints.Mint.accent, Modifier.weight(1f), DaybookIcons.BarChart)
+                            BeastStatTile("${weeklyStats.workouts}", "Workouts", BeastTints.SlateBlue.accent, Modifier.weight(1f), workoutIcon)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            BeastStatTile("${weeklyStats.streakDays}", "Day streak", BeastTints.Peach.accent, Modifier.weight(1f), DaybookIcons.Flame)
+                            BeastStatTile("${weeklyStats.prs}", "PRs this week", BeastTints.Butter.accent, Modifier.weight(1f), DaybookIcons.Star)
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
                 }
                 item {
                     if (activeSession != null) {
-                        // Bug fix — this used to be a one-shot `remember` snapshot (froze the
-                        // instant the card appeared); now a live label backed by the ViewModel's
-                        // per-second ticker, same as WorkoutSessionScreen's own Duration stat.
+                        // Live label backed by the ViewModel's per-second ticker (not a snapshot).
                         val elapsedLabel = formatElapsed(elapsedSeconds)
-                        val resumeTint = CardTints.Peach
-                        SoftCard(
-                            tint = resumeTint,
+                        val resumeTint = BeastTints.Peach
+                        BeastAccentCard(
+                            hue = resumeTint.accent,
                             onClick = { activeSession?.let { onStartSession(it.id) } },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                // Item 2/6 (LOCKED) — Bolt for a no-routine/instant session,
-                                // the usual dumbbell for a routine-started one, so the two read
-                                // as visually distinct at a glance.
                                 IconTile(
                                     icon = if (activeSession?.routineId == null) DaybookIcons.Bolt else workoutIcon,
                                     tint = resumeTint,
-                                    size = 36.dp
+                                    size = 40.dp
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Column {
-                                    Text("Workout in progress", style = DaybookText.CardTitle, color = resumeTint.accent)
+                                    Text("WORKOUT IN PROGRESS", style = BeastText.MicroLabel, color = resumeTint.accent)
                                     Row(verticalAlignment = Alignment.Bottom) {
-                                        Text(elapsedLabel, style = BeastText.TileNumber, color = resumeTint.onFill)
-                                        Spacer(Modifier.width(6.dp))
+                                        Text(elapsedLabel, style = BeastText.BigNumber, color = resumeTint.onFill)
+                                        Spacer(Modifier.width(8.dp))
                                         Text(
-                                            "· tap to resume",
+                                            "tap to resume",
                                             style = DaybookText.Caption, color = resumeTint.onFillMuted,
-                                            modifier = Modifier.padding(bottom = 2.dp)
+                                            modifier = Modifier.padding(bottom = 6.dp)
                                         )
                                     }
                                 }
                             }
                         }
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(16.dp))
                     }
-                    BeastPrimaryButton(
-                        text = "Start an empty workout",
-                        onClick = {
-                            if (activeSession != null) pendingStart = { viewModel.startEmptyWorkout() }
-                            else viewModel.startEmptyWorkout()
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(20.dp))
                 }
                 if (routines.isEmpty()) {
                     item {
-                        EmptyState(
-                            icon = workoutIcon,
-                            title = "No routines yet",
-                            body = "A routine is a list of exercises you do together — build one once and start it with a tap.",
-                            actionLabel = "+ New routine",
-                            onAction = onNewRoutine
-                        )
+                        BeastCard(tint = BeastTints.Neutral, modifier = Modifier.fillMaxWidth(), contentPadding = 20.dp) {
+                            Text(
+                                "No routines yet",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = BeastTints.Neutral.onFill
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "A routine is a list of exercises you do together. Build one once, start it with a tap.",
+                                style = DaybookText.Caption, color = BeastTints.Neutral.onFillMuted
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                BeastPrimaryButton(text = "+ New routine", onClick = onNewRoutine, modifier = Modifier.weight(1f), minHeight = 48.dp)
+                                GhostButton(text = "Build with AI", onClick = onBuildWithAi, modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 } else {
-                    item { SectionHeader("My routines") }
+                    item { BeastSectionLabel("My routines", trailing = "${routines.size}") }
                     itemsIndexed(routines, key = { _, r -> r.id }) { index, r ->
-                        RoutineCard(
+                        androidx.compose.foundation.layout.Box(Modifier.animateItem().staggeredEnter(index)) { RoutineCard(
                             summary = r,
                             icon = workoutIcon,
-                            tint = CardTints.byIndex(index),
+                            tint = BeastTints.byIndex(index),
                             onClick = {
                                 if (activeSession != null) pendingStart = { viewModel.startRoutine(r.id) }
                                 else viewModel.startRoutine(r.id)
                             },
                             onOverflow = { overflowFor = r }
-                        )
+                        ) }
                     }
                     item {
-                        GhostButton(text = "+ New routine", onClick = onNewRoutine, modifier = Modifier.fillMaxWidth())
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            GhostButton(text = "+ New routine", onClick = onNewRoutine, modifier = Modifier.weight(1f))
+                            GhostButton(text = "Build with AI", onClick = onBuildWithAi, modifier = Modifier.weight(1f))
+                        }
+                        Spacer(Modifier.height(8.dp))
                     }
                 }
             }
@@ -225,6 +250,7 @@ fun WorkoutHomeScreen(
         onDismiss = { overflowFor = null },
         actions = listOfNotNull(
             overflowTarget?.let { SheetAction(Icons.Filled.MoreVert, "Edit") { onEditRoutine(it.id); overflowFor = null } },
+            overflowTarget?.let { SheetAction(Icons.Filled.MoreVert, "Edit with AI") { onEditRoutineWithAi(it.id); overflowFor = null } },
             overflowTarget?.let { SheetAction(Icons.Filled.MoreVert, "Duplicate") { viewModel.duplicateRoutine(it.id); overflowFor = null } },
             overflowTarget?.let {
                 SheetAction(Icons.Filled.MoreVert, "Delete", destructive = true) { deleteTarget = it; overflowFor = null }
@@ -308,20 +334,52 @@ private fun RoutineCard(
     onClick: () -> Unit,
     onOverflow: () -> Unit
 ) {
-    SoftCard(tint = tint, onClick = onClick, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+    BeastAccentCard(hue = tint.accent, onClick = onClick, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            IconTile(icon = icon, tint = tint)
+            IconTile(icon = icon, tint = tint, size = 48.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(summary.name, style = DaybookText.CardTitle, color = tint.onFill, maxLines = 1)
-                val subtitle = when {
-                    summary.exerciseCount == 0 -> "No exercises yet"
-                    summary.targetSetCount == 0 -> "${summary.exerciseCount} ${if (summary.exerciseCount == 1) "exercise" else "exercises"}"
-                    else -> "${summary.exerciseCount} ${if (summary.exerciseCount == 1) "exercise" else "exercises"} · ${summary.targetSetCount} sets"
+                Text(summary.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = tint.onFill, maxLines = 1)
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Bottom) {
+                    if (summary.exerciseCount == 0) {
+                        Text("No exercises yet", style = DaybookText.Caption, color = tint.onFillMuted)
+                    } else {
+                        RoutineNumber(summary.exerciseCount, if (summary.exerciseCount == 1) "exercise" else "exercises", tint)
+                        if (summary.targetSetCount > 0) RoutineNumber(summary.targetSetCount, "sets", tint)
+                    }
                 }
-                Text(subtitle, style = DaybookText.Caption, color = tint.onFillMuted)
             }
             CircleIconButton(icon = Icons.Filled.MoreVert, contentDescription = "More", onClick = onOverflow)
         }
+    }
+}
+
+@Composable
+private fun RoutineNumber(n: Int, label: String, tint: com.daybook.app.ui.theme.CardTint) {
+    Row(verticalAlignment = Alignment.Bottom) {
+        Text("$n", style = BeastText.TileNumber, color = tint.accent)
+        Spacer(Modifier.width(4.dp))
+        Text(label, style = DaybookText.Caption, color = tint.onFillMuted, modifier = Modifier.padding(bottom = 2.dp))
+    }
+}
+
+/** High-contrast plate CTA that sits on the accent-gradient hero. */
+@Composable
+private fun HeroStartButton(text: String, onHero: androidx.compose.ui.graphics.Color, accentInk: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 54.dp)
+            .clip(shape)
+            .background(onHero)
+            .clickableImpl(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { onClick() }
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        // Plate is the on-hero colour (near-black or white); its label is the opposite ink.
+        val ink = if (onHero.luminance() > 0.5f) androidx.compose.ui.graphics.Color(0xFF111111) else androidx.compose.ui.graphics.Color.White
+        Text(text, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = ink)
     }
 }

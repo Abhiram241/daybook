@@ -1,6 +1,10 @@
 package com.daybook.app.ui.workout
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -87,14 +91,15 @@ fun ExerciseHistorySheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = state,
-        containerColor = DaybookColors.Surface,
+        containerColor = com.daybook.app.ui.workout.beast.LocalBeastSurface.current.cardBottom,
         shape = AppShapes.sheet
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-            Text(exerciseName, style = DaybookText.SectionTitle, color = DaybookColors.TextPrimary)
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Text(exerciseName, style = androidx.compose.material3.MaterialTheme.typography.headlineSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = com.daybook.app.ui.workout.beast.LocalBeastSurface.current.text)
             androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+            ExerciseHowToSection(exerciseId)
             if (rows.isEmpty()) {
-                EmptyState(icon = DaybookIcons.Clock, title = "No history yet", body = "Log this exercise in a workout to see it here.")
+                com.daybook.app.ui.workout.BeastEmptyState(icon = com.daybook.app.ui.icons.ModeIcons.Timer.bold, title = "No history yet", body = "Log this exercise in a workout to see it here.")
             } else {
                 // The "best so far" walk runs oldest -> newest so isPersonalRecord sees only what
                 // came before each set, then the rendered list stays newest-first. §2.17 fix — the
@@ -118,12 +123,16 @@ fun ExerciseHistorySheet(
                 LazyColumn(modifier = Modifier.height(360.dp)) {
                     items(rows, key = { it.id }) { s ->
                         Row(
-                            Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                                .background(if (s.id in prIds) com.daybook.app.ui.theme.LocalAccent.current.copy(alpha = 0.16f) else com.daybook.app.ui.workout.beast.LocalBeastSurface.current.cardRaised)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
                         ) {
-                            Text(formatSetLine(s, weightUnit), style = DaybookText.CardSubtitle, color = DaybookColors.TextPrimary)
+                            Text(formatSetLine(s, weightUnit), style = DaybookText.CardTitle, color = com.daybook.app.ui.workout.beast.LocalBeastSurface.current.text)
                             if (s.id in prIds) {
-                                Text("PR", style = DaybookText.Caption, color = DaybookColors.Warning)
+                                com.daybook.app.ui.workout.beast.PrBadge()
                             }
                         }
                     }

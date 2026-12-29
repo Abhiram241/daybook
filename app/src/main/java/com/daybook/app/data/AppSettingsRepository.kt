@@ -15,8 +15,15 @@ class AppSettingsRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val database: AppDatabase
 ) {
+    /** Fresh-install row (no existing settings): the default theme, popup already "seen". */
+    private fun freshInstallSettings() = AppSettings(
+        themeId = com.daybook.app.ui.theme.DAYBOOK_DEFAULT_THEME_ID,
+        beastThemeId = com.daybook.app.ui.theme.BEAST_DEFAULT_THEME_ID,
+        themeOnboardingSeen = true
+    )
+
     suspend fun getSettings(): AppSettings {
-        return database.appSettingsDao().getSettings() ?: AppSettings().also { save(it) }
+        return database.appSettingsDao().getSettings() ?: freshInstallSettings().also { save(it) }
     }
 
     suspend fun save(settings: AppSettings) {
@@ -24,7 +31,7 @@ class AppSettingsRepository @Inject constructor(
     }
 
     private suspend fun ensureRow() {
-        database.appSettingsDao().insertIfAbsent(AppSettings())
+        database.appSettingsDao().insertIfAbsent(freshInstallSettings())
     }
 
     // Targeted single-column writes — see AppSettingsDao (REV-25 / REV-04).
@@ -194,8 +201,24 @@ class AppSettingsRepository @Inject constructor(
      */
     fun cooldownUntilActive(nowProvider: () -> Long = System::currentTimeMillis): Flow<Long> =
         activeUntilFlow(observeSettings().map { it.cooldownUntilEpoch }, nowProvider)
+    // Theme redesign (DB v39). Pass [com.daybook.app.ui.theme.ThemeId.name].
+    suspend fun setThemeId(id: String) { ensureRow(); database.appSettingsDao().updateThemeId(id) }
+    /** Beast Mode's own palette id (independent of [setThemeId], which is Daybook mode's). */
+    suspend fun setBeastThemeId(id: String) { ensureRow(); database.appSettingsDao().updateBeastThemeId(id) }
+
+    /** Per-mode palette id, canonicalised. Beast falls back to the Daybook palette until it is chosen. */
+    fun observeThemeId(mode: com.daybook.app.ui.theme.AppMode): Flow<String> = observeSettings()
+        .map { com.daybook.app.ui.theme.canonicalThemeId(
+            if (mode == com.daybook.app.ui.theme.AppMode.Beast) it.beastThemeId.takeUnless { b -> b.isBlank() || b == "FOLLOW" } ?: it.themeId else it.themeId
+        ) }
+        .distinctUntilChanged()
+
+    suspend fun setThemeId(mode: com.daybook.app.ui.theme.AppMode, id: String) =
+        if (mode == com.daybook.app.ui.theme.AppMode.Beast) setBeastThemeId(id) else setThemeId(id)
+    suspend fun setThemeOnboardingSeen(v: Boolean) { ensureRow(); database.appSettingsDao().updateThemeOnboardingSeen(v) }
+    suspend fun setHydrationMovedHintSeen(v: Boolean) { ensureRow(); database.appSettingsDao().updateHydrationMovedHintSeen(v) }
 
     /** Reactive settings stream — re-emits whenever the single settings row changes. */
     fun observeSettings(): Flow<AppSettings> =
-        database.appSettingsDao().observeSettings().map { it ?: AppSettings() }
+        database.appSettingsDao().observeSettings().map { it ?: freshInstallSettings() }
 }

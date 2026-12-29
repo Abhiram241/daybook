@@ -22,4 +22,16 @@
         <item name="android:windowBackground">@color/background_light</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
+
+    <!-- Launch theme (manifest, MainActivity). androidx.core:core-splashscreen backports the
+         Android 12 splash to API 26+. Background follows the system night mode (values-night/);
+         MainActivity.installSplashScreen() swaps to postSplashScreenTheme, then applyWindowTheme()
+         applies the persisted Dark/Light theme. Vector icon on a cream disc stays legible on both
+         backgrounds. -->
+    <style name="Theme.Daybook.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/background_light</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_mark</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/splash_icon_disc</item>
+        <item name="postSplashScreenTheme">@style/Theme.Daybook</item>
+    </style>
 </resources>

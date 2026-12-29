@@ -28,7 +28,7 @@ enum class FontChoice(val storageKey: String, val label: String) {
     MONO("MONO", "Space Mono");
 
     companion object {
-        val DEFAULT = LITERATA
+        val DEFAULT = GROTESK
         fun fromKeyOrDefault(key: String?): FontChoice =
             entries.firstOrNull { it.storageKey == key } ?: DEFAULT
     }
@@ -38,7 +38,11 @@ enum class FontChoice(val storageKey: String, val label: String) {
 
 // Display/headline family — Space Grotesk (bundled variable font, OFL). Weights match the
 // pre-0.3 definition exactly (Medium/SemiBold/Bold) so GROTESK is byte-for-byte the old look.
-private val Grotesk = FontFamily(
+internal val Grotesk = FontFamily(
+    Font(
+        R.font.space_grotesk_variable, weight = FontWeight.Normal,
+        variationSettings = FontVariation.Settings(FontVariation.weight(400))
+    ),
     Font(
         R.font.space_grotesk_variable, weight = FontWeight.Medium,
         variationSettings = FontVariation.Settings(FontVariation.weight(500))
@@ -53,7 +57,7 @@ private val Grotesk = FontFamily(
     ),
 )
 
-private val Literata = FontFamily(
+internal val Literata = FontFamily(
     Font(
         R.font.literata_variable, weight = FontWeight.Normal,
         variationSettings = FontVariation.Settings(FontVariation.weight(400))
@@ -72,7 +76,7 @@ private val Literata = FontFamily(
     ),
 )
 
-private val Nunito = FontFamily(
+internal val Nunito = FontFamily(
     Font(
         R.font.nunito_variable, weight = FontWeight.Normal,
         variationSettings = FontVariation.Settings(FontVariation.weight(400))
@@ -99,6 +103,14 @@ private val SpaceMono = FontFamily(
     Font(R.font.space_mono_bold, weight = FontWeight.Bold),
 )
 
+// Figtree (bundled variable font, OFL): friendly geometric sans, used for Glass headings.
+internal val Figtree = FontFamily(
+    Font(R.font.figtree, weight = FontWeight.Normal, variationSettings = FontVariation.Settings(FontVariation.weight(400))),
+    Font(R.font.figtree, weight = FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(500))),
+    Font(R.font.figtree, weight = FontWeight.SemiBold, variationSettings = FontVariation.Settings(FontVariation.weight(600))),
+    Font(R.font.figtree, weight = FontWeight.Bold, variationSettings = FontVariation.Settings(FontVariation.weight(700))),
+)
+
 /* ---- Scale --------------------------------------------------------------- */
 
 private val fill = LineHeightStyle(
@@ -111,37 +123,41 @@ private val fill = LineHeightStyle(
  * only the [display] and [body] families swap. For [FontChoice.MONO] the body/label tracking is
  * nudged tighter so the wider monospaced glyphs don't read as over-spaced.
  */
-private fun buildTypography(display: FontFamily, body: FontFamily, mono: Boolean = false): Typography {
+private fun buildTypography(
+    display: FontFamily, body: FontFamily, mono: Boolean = false,
+    heroSize: TextUnit = 40.sp, heroLine: TextUnit = 42.sp, heroLs: TextUnit = (-1.0).sp,
+    heroWeight: FontWeight = FontWeight.Bold, headWeight: FontWeight = FontWeight.Bold
+): Typography {
     val bodyLargeLs: TextUnit = if (mono) (-0.3).sp else 0.sp
     val bodyLs: TextUnit = if (mono) (-0.2).sp else 0.1.sp
     val labelLgLs: TextUnit = if (mono) 0.1.sp else 0.3.sp
     val labelMdLs: TextUnit = if (mono) 0.2.sp else 0.4.sp
     return Typography(
         displayLarge = TextStyle(
-            fontFamily = display, fontWeight = FontWeight.Bold,
-            fontSize = 40.sp, lineHeight = 42.sp, letterSpacing = (-1.0).sp, lineHeightStyle = fill
+            fontFamily = display, fontWeight = heroWeight,
+            fontSize = heroSize, lineHeight = heroLine, letterSpacing = heroLs, lineHeightStyle = fill
         ),
         displayMedium = TextStyle(
-            fontFamily = display, fontWeight = FontWeight.Bold,
+            fontFamily = display, fontWeight = headWeight,
             fontSize = 32.sp, lineHeight = 34.sp, letterSpacing = (-0.8).sp, lineHeightStyle = fill
         ),
         // v0.5.3 Phase 0 — the 4 slots the pre-0.5.3 scale left on Material defaults (wrong
         // family, deaf to FontChoice). displaySmall/headlineLarge/headlineSmall use the `display`
         // family + Bold like their neighbours; titleSmall mirrors titleMedium at SemiBold.
         displaySmall = TextStyle(
-            fontFamily = display, fontWeight = FontWeight.Bold,
+            fontFamily = display, fontWeight = headWeight,
             fontSize = 28.sp, lineHeight = 32.sp, letterSpacing = (-0.6).sp, lineHeightStyle = fill
         ),
         headlineLarge = TextStyle(
-            fontFamily = display, fontWeight = FontWeight.Bold,
+            fontFamily = display, fontWeight = headWeight,
             fontSize = 30.sp, lineHeight = 36.sp, letterSpacing = (-0.5).sp
         ),
         headlineMedium = TextStyle(
-            fontFamily = display, fontWeight = FontWeight.Bold,
+            fontFamily = display, fontWeight = headWeight,
             fontSize = 26.sp, lineHeight = 30.sp, letterSpacing = (-0.4).sp
         ),
         headlineSmall = TextStyle(
-            fontFamily = display, fontWeight = FontWeight.Bold,
+            fontFamily = display, fontWeight = headWeight,
             fontSize = 22.sp, lineHeight = 28.sp, letterSpacing = (-0.3).sp
         ),
         titleLarge = TextStyle(
@@ -186,7 +202,59 @@ private fun buildTypography(display: FontFamily, body: FontFamily, mono: Boolean
 /** GROTESK == the pre-0.3 [Typography] (display = Space Grotesk, body = system default). */
 private val GroteskTypography = buildTypography(Grotesk, FontFamily.Default)
 
-/** Build the [Typography] for [choice]; cheap enough to `remember(fontChoice)` in the theme. */
+/**
+ * Fine-tunes a built typography for one style: [lineBoost] sp added to the body/label line heights (airier reading),
+ * [labelTrack] sp added to label tracking, [bodyWeight] for body text (Minimal reads lighter, Terminal steadier).
+ */
+private fun Typography.tuned(lineBoost: Int = 0, labelTrack: Double = 0.0, bodyWeight: FontWeight? = null): Typography {
+    fun TextStyle.body() = copy(
+        lineHeight = (lineHeight.value + lineBoost).sp,
+        fontWeight = bodyWeight ?: fontWeight
+    )
+    fun TextStyle.label() = copy(letterSpacing = (letterSpacing.value + labelTrack.toFloat()).sp)
+    return copy(
+        bodyLarge = bodyLarge.body(), bodyMedium = bodyMedium.body(), bodySmall = bodySmall.body(),
+        labelLarge = labelLarge.label(), labelMedium = labelMedium.label(), labelSmall = labelSmall.label()
+    )
+}
+
+/**
+ * The theme style's typography. Each style has its own pairing (headline face / UI face), all bundled and offline:
+ * Classic and Minimal Inter; Glass Figtree over Inter; Aurora and Neon Space Grotesk; Terminal JetBrains Mono;
+ * Reading Literata headlines (Literata body text for long reads) over Inter UI; Soft rounded Nunito.
+ */
+fun daybookTypographyFor(style: Style): Typography = when (style) {
+    // Terminal: mono everywhere, tight tracking, steady weights.
+    Style.Terminal -> buildTypography(Fonts.mono, Fonts.mono, mono = true, heroSize = 32.sp, heroLine = 40.sp, heroLs = (-0.5).sp, heroWeight = FontWeight.SemiBold, headWeight = FontWeight.SemiBold)
+    // Reading: Literata editorial headlines, Literata for running text too (a book page), generous leading.
+    Style.Reading -> buildTypography(Literata, Literata, heroSize = 36.sp, heroLine = 44.sp, heroLs = (-0.6).sp, heroWeight = FontWeight.SemiBold, headWeight = FontWeight.SemiBold)
+        .tuned(lineBoost = 3, labelTrack = 0.1)
+    // Classic: calm Inter, a smaller semibold hero (40sp bold read shouty), roomier line height.
+    Style.Classic -> buildTypography(Fonts.inter, Fonts.inter, heroSize = 34.sp, heroLine = 40.sp, heroLs = (-0.8).sp, heroWeight = FontWeight.SemiBold, headWeight = FontWeight.SemiBold)
+        .tuned(lineBoost = 1)
+    // Glass: friendly Figtree headings over Inter.
+    Style.Glass -> buildTypography(Figtree, Fonts.inter, heroSize = 36.sp, heroLine = 42.sp, heroLs = (-0.8).sp, heroWeight = FontWeight.SemiBold, headWeight = FontWeight.SemiBold)
+        .tuned(lineBoost = 1, labelTrack = 0.1)
+    // Aurora / Neon: techno Space Grotesk headings; Aurora keeps Inter body, Neon stays all Grotesk.
+    Style.Aurora -> buildTypography(Grotesk, Fonts.inter, heroSize = 38.sp, heroLine = 42.sp, heroWeight = FontWeight.SemiBold, headWeight = FontWeight.SemiBold).tuned(lineBoost = 1)
+    Style.Neon -> buildTypography(Grotesk, Grotesk, heroSize = 38.sp, heroLine = 42.sp, heroLs = (-0.6).sp).tuned(labelTrack = 0.3)
+    // Minimal: all Inter, light touch, airy lines and wide small-caps tracking.
+    Style.Minimal -> buildTypography(Fonts.inter, Fonts.inter, heroSize = 34.sp, heroLine = 40.sp, heroLs = (-0.8).sp, heroWeight = FontWeight.Medium, headWeight = FontWeight.SemiBold)
+        .tuned(lineBoost = 2, labelTrack = 0.3)
+    // Soft: rounded Nunito, a little roomier.
+    Style.Soft -> buildTypography(Nunito, Nunito, heroSize = 36.sp, heroLine = 42.sp, heroLs = (-0.5).sp, heroWeight = FontWeight.Bold, headWeight = FontWeight.Bold)
+        .tuned(lineBoost = 2)
+}
+
+/**
+ * Beast Mode's own pairing (used when the user has no Beast font override): Space Grotesk Bold
+ * headlines over Inter, so Beast stays punchy whatever palette style it wears. Terminal palettes keep mono.
+ */
+fun beastBaseTypography(style: Style): Typography = when (style) {
+    Style.Terminal -> daybookTypographyFor(style)
+    else -> buildTypography(Grotesk, Fonts.inter, heroSize = 42.sp, heroLine = 44.sp, heroLs = (-1.2).sp)
+}
+
 fun daybookTypography(choice: FontChoice): Typography = when (choice) {
     FontChoice.GROTESK -> GroteskTypography
     FontChoice.SYSTEM -> buildTypography(FontFamily.Default, FontFamily.Default)
@@ -214,6 +282,21 @@ object DaybookText {
     val ButtonLabel: TextStyle @Composable get() = MaterialTheme.typography.labelLarge
     val NavLabel: TextStyle @Composable get() = MaterialTheme.typography.labelMedium
     val DialogTitle: TextStyle @Composable get() = MaterialTheme.typography.titleMedium
+
+    /** Plan Phase 3 — hero numerals (streaks, totals): large, bold, tabular so digits don't jitter. */
+    val BigNumber: TextStyle @Composable get() = MaterialTheme.typography.displayLarge.copy(
+        fontSize = 48.sp, lineHeight = 52.sp, letterSpacing = (-1.5).sp, fontFeatureSettings = "tnum"
+    )
+
+    /** Mid-size numeral for stat tiles. */
+    val TileNumber: TextStyle @Composable get() = MaterialTheme.typography.displaySmall.copy(
+        fontSize = 28.sp, lineHeight = 32.sp, fontFeatureSettings = "tnum"
+    )
+
+    /** Small tabular numeral for inline counts / times. */
+    val Numeral: TextStyle @Composable get() = MaterialTheme.typography.titleMedium.copy(
+        fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"
+    )
 
     /** Calendar cell number; the cell overrides the weight. */
     val CalendarDay: TextStyle @Composable get() = MaterialTheme.typography.titleMedium

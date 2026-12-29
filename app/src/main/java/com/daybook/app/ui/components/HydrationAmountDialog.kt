@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import com.daybook.app.data.hydration.HydrationUnits
 import com.daybook.app.ui.theme.DaybookColors
 import com.daybook.app.ui.theme.DaybookText
+import com.daybook.app.ui.theme.Spacing
 
 /**
  * Hydration-as-Intake (2026-09-20) — the amount-entry dialog, extracted from the old (now-deleted)
@@ -43,13 +44,13 @@ fun HydrationAmountDialog(
         onDismissRequest = onDismiss,
         title = "Water for this day",
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 Text(
                     "Enter the total you drank. This replaces the day's entry.",
                     style = DaybookText.Caption,
                     color = DaybookColors.TextMuted
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     DaybookTextField(
                         value = amountText,
                         onValueChange = { amountText = it.take(6) },

@@ -418,7 +418,12 @@ class DailyReportRepository @Inject constructor(
             TodoEntryRow(
                 id = occ.id,
                 habitId = occ.habitId,
-                timeLabel = DateTimeUtils.timestampToLocalTime(occ.scheduledFor)
+                // Plan §8: an untimed habit's sentinel slot reads "All day", not "11:59 PM".
+                timeLabel = if (habit != null &&
+                    habitIsEffectivelyUntimed(habit.type, habit.isUntimed) &&
+                    isUntimedSentinelMillis(occ.scheduledFor)
+                ) "All day"
+                else DateTimeUtils.timestampToLocalTime(occ.scheduledFor)
                     .format(DateTimeFormatter.ofPattern("h:mm a")),
                 label = habit?.title ?: "Habit",
                 statusLabel = when (occ.status) {

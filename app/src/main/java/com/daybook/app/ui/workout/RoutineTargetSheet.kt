@@ -1,6 +1,9 @@
 package com.daybook.app.ui.workout
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,7 +28,7 @@ import com.daybook.app.data.workout.WeightUnit
 import com.daybook.app.data.workout.kgToLb
 import com.daybook.app.data.workout.lbToKg
 import com.daybook.app.ui.components.DaybookTextField
-import com.daybook.app.ui.components.PrimaryButton
+import com.daybook.app.ui.workout.BeastActionButton
 import com.daybook.app.ui.theme.AppShapes
 import com.daybook.app.ui.theme.DaybookColors
 import com.daybook.app.ui.theme.DaybookText
@@ -61,9 +64,10 @@ fun RoutineTargetSheet(
     var note by remember(draft.id) { mutableStateOf(draft.notes.orEmpty()) }
 
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = DaybookColors.Surface, shape = AppShapes.sheet) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-            Text("Targets", style = DaybookText.SectionTitle, color = DaybookColors.TextPrimary)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = com.daybook.app.ui.workout.beast.LocalBeastSurface.current.cardBottom, shape = AppShapes.sheet) {
+        Column(Modifier.fillMaxWidth().androidx_imeScroll().padding(horizontal = 20.dp, vertical = 8.dp)) {
+            com.daybook.app.ui.workout.beast.BeastSectionLabel("Routine targets")
+            Text("Targets", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = com.daybook.app.ui.workout.beast.LocalBeastSurface.current.text)
             Spacer(Modifier.height(12.dp))
             // §2.10 fix — Sets/Reps/Time are integer targets parsed with `toIntOrNull()`; letting
             // the field accept "." meant a stray decimal point (e.g. a fat-fingered "12.") silently
@@ -83,7 +87,7 @@ fun RoutineTargetSheet(
             }
             DaybookTextField(value = note, onValueChange = { note = it }, label = "Note", placeholder = "Optional")
             Spacer(Modifier.height(16.dp))
-            PrimaryButton(
+            BeastActionButton(
                 text = "Done",
                 onClick = {
                     onDone(
@@ -117,3 +121,8 @@ private fun NumField(label: String, value: String, allowDecimal: Boolean, onChan
     )
     Spacer(Modifier.height(8.dp))
 }
+
+@Composable
+private fun Modifier.androidx_imeScroll(): Modifier = this
+    .imePadding()
+    .verticalScroll(rememberScrollState())

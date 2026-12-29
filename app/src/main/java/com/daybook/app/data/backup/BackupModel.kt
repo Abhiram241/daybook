@@ -39,8 +39,15 @@ data class DaybookBackup(
      * `WorkoutSessionPhoto`'s KDoc for the full "why not sync" reasoning.
      */
     @EncodeDefault(EncodeDefault.Mode.NEVER)
-    val workoutPhotos: List<WorkoutPhotoBlob> = emptyList()
+    val workoutPhotos: List<WorkoutPhotoBlob> = emptyList(),
+    /** Stretch library images: manual full export only, like [workoutPhotos]. Never in cloud sync. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val stretchImages: List<StretchImageBlob> = emptyList()
 )
+
+/** One stretch image (already downscaled), base64, for the manual export file only. */
+@Serializable
+data class StretchImageBlob(val stretchId: String, val base64: String)
 
 /** Item 12 — one photo, base64-encoded, for the manual export file only (see [DaybookBackup
  *  .workoutPhotos]'s KDoc). Never round-trips through cloud sync. */
@@ -258,7 +265,12 @@ data class HabitDef(
      *  byte-identical definitionsHash (mirrors the old, now-removed `Definitions.journalQuestions`
      *  / `streakLongest`). */
     @EncodeDefault(EncodeDefault.Mode.NEVER)
-    val journalQuestions: List<String> = emptyList()
+    val journalQuestions: List<String> = emptyList(),
+    /** Theme redesign: "All day" habit with no reminder time. `@EncodeDefault(NEVER)` so false
+     *  (the default) is ABSENT — old clients/backups parse, and a user with no untimed habits sees
+     *  a byte-identical definitionsHash. */
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val isUntimed: Boolean = false
 )
 
 @Serializable

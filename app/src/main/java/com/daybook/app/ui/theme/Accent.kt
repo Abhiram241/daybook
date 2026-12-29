@@ -56,7 +56,7 @@ internal fun relativeLuminance(c: Color): Double {
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-private fun contrast(a: Color, b: Color): Double {
+internal fun contrast(a: Color, b: Color): Double {
     val l1 = relativeLuminance(a)
     val l2 = relativeLuminance(b)
     val hi = maxOf(l1, l2)

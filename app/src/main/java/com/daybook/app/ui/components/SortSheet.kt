@@ -1,5 +1,6 @@
 package com.daybook.app.ui.components
 
+import com.daybook.app.ui.theme.sheetColor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,6 +50,8 @@ import com.daybook.app.ui.icons.DaybookIcons
 import com.daybook.app.ui.theme.AppShapes
 import com.daybook.app.ui.theme.DaybookColors
 import com.daybook.app.ui.theme.LocalAccent
+import com.daybook.app.ui.theme.Radius
+import com.daybook.app.ui.theme.StateTokens
 
 @Immutable
 data class SortOption(
@@ -66,7 +69,7 @@ data class SortOption(
 data class FacetOption(val key: String, val label: String, val count: Int?)
 
 // The row shape + the tint an active (selected sort / checked facet / archived-on) row fills with.
-private val RowShape = RoundedCornerShape(10.dp)
+private val RowShape = RoundedCornerShape(Radius.md)
 private fun Color.activeRowTint() = copy(alpha = 0.12f)
 
 /**
@@ -114,7 +117,7 @@ fun SortSheet(
     if (!visible) return
     // Resolve the accent ONCE, out here in the host composition — passing it down means the sheet's
     // controls stay on-accent even though ModalBottomSheet hosts its content in a separate window.
-    val accent = LocalAccent.current
+    val accent = com.daybook.app.ui.theme.T.accentText // text-safe accent (>= 4.5:1 on the sheet)
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     // Item 6 (Workout UI fixes plan) — the Muscle Groups list gained a leading thumbnail per row,
     // which pushed its natural (content-sized) height well past half the screen on most phones.
@@ -124,7 +127,7 @@ fun SortSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = state,
-        containerColor = DaybookColors.Surface,
+        containerColor = com.daybook.app.ui.theme.T.sheetColor,
         shape = AppShapes.sheet,
         modifier = modifier,
     ) {
@@ -254,6 +257,7 @@ private fun SheetRow(
         .clip(RowShape)
         .background(if (active) accent.activeRowTint() else Color.Transparent)
         .clickableImpl(remember { MutableInteractionSource() }, onClick)
+        .heightIn(min = StateTokens.minTouch)
         .padding(horizontal = 12.dp, vertical = 10.dp),
     verticalAlignment = Alignment.CenterVertically,
     content = content,
@@ -311,7 +315,7 @@ private fun RadioDot(selected: Boolean, accent: Color) {
             .clip(CircleShape)
             // finding 8 — unchecked ring was TextFaint (a text-contrast token on a non-text
             // control); Outline clears the >=3:1 floor a control needs on both grounds.
-            .border(2.dp, if (selected) accent else DaybookColors.Outline, CircleShape),
+            .border(StateTokens.selectedOutline, if (selected) accent else DaybookColors.Outline, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         if (selected) {

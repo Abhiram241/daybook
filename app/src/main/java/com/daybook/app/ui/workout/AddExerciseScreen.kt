@@ -48,10 +48,10 @@ import com.daybook.app.data.workout.MuscleGroup
 import com.daybook.app.data.workout.MuscleGroupLabels
 import com.daybook.app.ui.components.BackHeader
 import com.daybook.app.ui.components.CircleIconButton
-import com.daybook.app.ui.components.DaybookChip
+import com.daybook.app.ui.workout.BeastChip
 import com.daybook.app.ui.components.DaybookTextField
 import com.daybook.app.ui.components.EmptyState
-import com.daybook.app.ui.components.PrimaryButton
+import com.daybook.app.ui.workout.BeastActionButton
 import com.daybook.app.ui.components.SectionHeader
 import com.daybook.app.ui.components.SortOption
 import com.daybook.app.ui.components.SortSheet
@@ -129,11 +129,18 @@ fun AddExerciseScreen(
     val density = LocalDensity.current
     var dockedBarHeight by remember { mutableStateOf(PickerDockedBarClearance) }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(com.daybook.app.ui.workout.beast.BeastPalette.groundBrush())) {
         Column(Modifier.fillMaxSize()) {
-            BackHeader(title = "Add exercise", onBack = onBack) {
-                CircleIconButton(icon = Icons.Filled.Add, contentDescription = "New exercise", onClick = onNewExercise)
-            }
+            BeastScreenHero(
+                title = "Add exercise", eyebrow = "Exercise library", onBack = onBack,
+                subtitle = if (selectedIds.isNotEmpty()) "${selectedIds.size} selected" else null,
+                actions = { on ->
+                    com.daybook.app.ui.workout.beast.BeastHeroIconButton(
+                        icon = com.daybook.app.ui.icons.ModeIcons.Plus.bold,
+                        contentDescription = "New exercise", onClick = onNewExercise, onHero = on
+                    )
+                }
+            )
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
@@ -156,8 +163,8 @@ fun AddExerciseScreen(
                 }
                 if (catalog.isEmpty()) {
                     item {
-                        EmptyState(
-                            icon = DaybookIcons.Category,
+                        BeastEmptyState(
+                            icon = com.daybook.app.ui.icons.ModeIcons.Search.bold,
                             title = "No exercises found",
                             body = if (query.isNotBlank()) "Nothing matches \"$query\"." else "Nothing in this group yet.",
                             actionLabel = if (query.isNotBlank()) "Create \"$query\"" else null,
@@ -175,7 +182,7 @@ fun AddExerciseScreen(
                     // within each one; a minor win, but free once the keys are already unique.
                     val idle = query.isBlank() && selectedGroup == null
                     if (idle && recentExercises.isNotEmpty()) {
-                        item(contentType = "header") { SectionHeader("Recent") }
+                        item(contentType = "header") { com.daybook.app.ui.workout.beast.BeastSectionLabel("Recent") }
                         items(recentExercises, key = { "recent_${it.id}" }, contentType = { "row" }) { ex ->
                             ExerciseRow(
                                 exercise = ex, selected = ex.id in selectedIds,
@@ -185,7 +192,7 @@ fun AddExerciseScreen(
                         }
                     }
                     if (idle && frequentlyLogged.isNotEmpty()) {
-                        item(contentType = "header") { SectionHeader("Frequently logged") }
+                        item(contentType = "header") { com.daybook.app.ui.workout.beast.BeastSectionLabel("Frequently logged") }
                         items(frequentlyLogged, key = { "frequent_${it.id}" }, contentType = { "row" }) { ex ->
                             ExerciseRow(
                                 exercise = ex, selected = ex.id in selectedIds,
@@ -194,7 +201,7 @@ fun AddExerciseScreen(
                             )
                         }
                     }
-                    item(contentType = "header") { SectionHeader("All exercises") }
+                    item(contentType = "header") { com.daybook.app.ui.workout.beast.BeastSectionLabel("All exercises") }
                     items(catalog, key = { it.id }, contentType = { "row" }) { ex ->
                         ExerciseRow(
                             exercise = ex,
@@ -309,9 +316,10 @@ private fun ExerciseRow(
     onTrend: () -> Unit
 ) {
     val tint = muscleTint(exercise.primaryMuscle)
-    com.daybook.app.ui.components.SoftCard(
-        tint = tint,
+    com.daybook.app.ui.workout.beast.BeastAccentCard(
+        hue = if (selected) LocalAccent.current else tint.accent,
         onClick = onClick,
+        contentPadding = 12.dp,
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -395,13 +403,13 @@ private fun PickerDockedBar(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(Spacing.chipGap)
         ) {
-            DaybookChip(
+            BeastChip(
                 label = "Cardio",
                 selected = cardioActive,
                 onClick = { onSelect(if (cardioActive) null else MuscleGroup.CARDIO) },
                 modifier = Modifier.weight(1f)
             )
-            DaybookChip(
+            BeastChip(
                 label = selectedNonCardioGroup?.let { "${MuscleGroupLabels[it].orEmpty()} ▾" } ?: "Muscle Groups ▾",
                 selected = selectedNonCardioGroup != null,
                 onClick = { if (selectedNonCardioGroup != null) onSelect(null) else onOpenGroupSheet() },
@@ -419,7 +427,7 @@ private fun PickerDockedBar(
                 // button that happens to sit under some chips.
                 Box(Modifier.fillMaxWidth().height(1.dp).background(DaybookColors.Hairline))
                 Spacer(Modifier.height(Spacing.sm))
-                PrimaryButton(
+                BeastActionButton(
                     text = "Add ($selectedCount)",
                     // Still gated, so the button cannot be tapped during the exit animation after
                     // the last checkbox is cleared.

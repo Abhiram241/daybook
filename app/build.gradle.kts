@@ -31,7 +31,15 @@ android {
         applicationId = "com.daybook.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 60          // v0.9.0 build 60 (2026-11-09) — audit fixes + multi-day snooze + Stretches
+        versionCode = 74          // v0.9.0 build 61 (2026-11-19) — the theme/redesign round: five
+                                   // selectable themes (+ LEGACY for upgraded users) with light /
+                                   // dark / system modes; Beast Mode dashboard redesign with
+                                   // hydration moved into it (Today/Intake rows hidden, reminder
+                                   // kept); optional habit time ("All day" habits never alarm);
+                                   // Settings reorganised; new app icon; timed-exercise countdown
+                                   // with remaining session time; exercise-list sheet; ±10s clock
+                                   // adjust; AI routine builder. DB v42.
+                                   // v0.8.0 build 58 (2026-09-27) — correctness/battery audit round
                                    // (no new features): fixed a real cloud data-loss bug where
                                    // writing into an evicted month (import past health data, an AI
                                    // daily summary, logging hydration for an old date) could replace
@@ -135,7 +143,7 @@ android {
                                    // details prompt, rest-timer sound, workout session photos,
                                    // History tab muscle-group filter/grouping, and more — see
                                    // major-fixes-17-spet/PROGRESS.md for the full round.
-        versionName = "0.9.0"     // v0.9.0 — audit fixes, notification break / item snooze, Beast Mode Stretches
+        versionName = "0.9.0"     // v0.9.0 — the themes / Beast dashboard / optional-habit-time round
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -246,9 +254,12 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("com.google.android.material:material:1.11.0")
     implementation("androidx.activity:activity-compose:1.8.0")
+    implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
+    // Backdrop blur for the glass surfaces (Settings > Appearance > Blur & transparency). 1.3.1 (last release built with Kotlin 2.0; later ones break kapt metadata).
+    implementation("dev.chrisbanes.haze:haze:1.1.0")
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.7.0")

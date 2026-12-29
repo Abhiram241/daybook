@@ -13,17 +13,23 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.FastOutSlowInEasing
 import com.daybook.app.ui.theme.Motion
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Text
@@ -109,6 +115,28 @@ class MainActivity : FragmentActivity() {
 
     private val onboardingViewModel: OnboardingViewModel by viewModels()
 
+    /** Set in setContent once the notification launcher exists; shared by the first-run gate and
+     *  the replay/preview routes so the primer's Allow buttons work in every mode. */
+    private var onboardingAllowNotifications: () -> Unit = {}
+
+    private fun onboardingAllowExactAlarms() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                startActivity(
+                    Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))
+                )
+            }
+        }
+    }
+
+    private fun onboardingAllowBattery() {
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+            )
+        }
+    }
+
     @Inject lateinit var occurrenceScheduler: OccurrenceScheduler
     @Inject lateinit var appSettingsRepository: AppSettingsRepository
     @Inject lateinit var cloudSyncRepository: com.daybook.app.data.sync.CloudSyncRepository
@@ -116,6 +144,7 @@ class MainActivity : FragmentActivity() {
     @Inject lateinit var appLockRepository: AppLockRepository
     @Inject lateinit var workoutFontPrefs: com.daybook.app.data.workout.WorkoutFontPrefs
     @Inject lateinit var workoutThemePrefs: com.daybook.app.data.workout.WorkoutThemePrefs
+    @Inject lateinit var glassPrefs: com.daybook.app.data.GlassPrefs
     @Inject lateinit var healthRepository: com.daybook.app.data.HealthRepository
     @Inject lateinit var workoutRepository: com.daybook.app.data.WorkoutRepository
     // Stretches (S4): process-wide run state, and a counter bumped when the ongoing-notification
@@ -132,6 +161,8 @@ class MainActivity : FragmentActivity() {
 
     /** (occurrenceId, isHabit) from a tapped notification, consumed once by [MainApp]. */
     private val deepLinkOccurrence = MutableStateFlow<Pair<String, Boolean>?>(null)
+    // Plan §7.2.4 — a tapped hydration reminder: the occurrence id, consumed by Beast's landing page.
+    private val deepLinkHydration = MutableStateFlow<String?>(null)
 
     /** UX overhaul item 1 — set by onboarding's "Create your first habit" link; [MainApp]
      *  navigates to Add Habit once it mounts, then clears it. */
@@ -154,6 +185,16 @@ class MainActivity : FragmentActivity() {
 
     @android.annotation.SuppressLint("NewApi") // display read is inside runCatching (API 30+ getter)
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Must precede super.onCreate: swaps the Splash launch theme for postSplashScreenTheme.
+        // The system splash is held until the gate has settled (auth + onboarding flag; theme is
+        // seeded synchronously from prefs mirrors), with a hard cap so it can never hang.
+        val splash = installSplashScreen()
+        splash.setKeepOnScreenCondition { !launchGateReady }
+        splash.setOnExitAnimationListener { provider ->
+            val v = provider.view
+            v.animate().alpha(0f).setDuration(220L).withEndAction { provider.remove() }.start()
+        }
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ launchGateReady = true }, 1500L)
         super.onCreate(savedInstanceState)
         // UX overhaul item 4 — pick the Activity window background synchronously (before
         // setContent) from the theme_mode SharedPreferences mirror, so the pre-inflate splash
@@ -216,6 +257,11 @@ class MainActivity : FragmentActivity() {
                     lifecycleScope.launch(Dispatchers.IO) {
                         runCatching { occurrenceScheduler.syncAll() }
                     }
+                }
+            }
+            onboardingAllowNotifications = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
             LaunchedEffect(Unit) {
@@ -328,6 +374,7 @@ class MainActivity : FragmentActivity() {
                 )
             }
 
+            val themeId by onboardingViewModel.themeId.collectAsStateWithLifecycle()
             val accent by onboardingViewModel.accentColor.collectAsStateWithLifecycle()
             val fontChoice by onboardingViewModel.fontChoice.collectAsStateWithLifecycle()
             val reduceMotion by onboardingViewModel.reduceMotion.collectAsStateWithLifecycle()
@@ -335,8 +382,14 @@ class MainActivity : FragmentActivity() {
             val darkStyle by onboardingViewModel.darkStyle.collectAsStateWithLifecycle()
             val lightStyle by onboardingViewModel.lightStyle.collectAsStateWithLifecycle()
             val cornerScale by onboardingViewModel.cornerScale.collectAsStateWithLifecycle()
+            // Independent per-mode theming: Beast Mode's own palette (Daybook's is `themeId` above).
+            val beastThemeId by remember {
+                appSettingsRepository.observeThemeId(com.daybook.app.ui.theme.AppMode.Beast)
+            }.collectAsStateWithLifecycle(initialValue = com.daybook.app.ui.theme.BEAST_DEFAULT_THEME_ID)
             val hapticsEnabled by onboardingViewModel.hapticsEnabled.collectAsStateWithLifecycle()
             DaybookTheme(
+                themeId = themeId,
+                beastThemeId = beastThemeId,
                 accent = accent,
                 fontChoice = fontChoice,
                 themeMode = themeMode,
@@ -373,14 +426,27 @@ class MainActivity : FragmentActivity() {
                 // L1's rule ("never route from an unsettled snapshot") now covers three flows, not
                 // one: every null/Loading state renders the SAME neutral splash. Getting this wrong
                 // reintroduces the onboarding-screen flash on every launch.
-                when {
-                    locked -> LockScreen(activity = this@MainActivity)
-                    authState is AuthState.Loading ->
-                        Box(Modifier.fillMaxSize().background(DaybookColors.Bg))
-                    authState !is AuthState.SignedIn -> SignInGateScreen()
-                    onboardingCompleted == null ->
-                        Box(Modifier.fillMaxSize().background(DaybookColors.Bg))
-                    onboardingCompleted == false -> {
+                val gateSettled = locked || (authState !is AuthState.Loading &&
+                    (authState !is AuthState.SignedIn || onboardingCompleted != null))
+                SideEffect { if (gateSettled) launchGateReady = true }
+                // Crossfade between branches (keyed by branch, not by MainApp internals) so
+                // loading -> destination never pops.
+                val gateKey = when {
+                    locked -> 0
+                    authState is AuthState.Loading -> 1
+                    authState !is AuthState.SignedIn -> 2
+                    onboardingCompleted == null -> 3
+                    onboardingCompleted == false -> 4
+                    else -> 5
+                }
+                androidx.compose.animation.Crossfade(
+                    targetState = gateKey, animationSpec = tween(220), label = "launchGate"
+                ) { key -> when (key) {
+                    0 -> LockScreen(activity = this@MainActivity)
+                    1 -> com.daybook.app.ui.components.AppLoadingScreen(status = "Signing you in…")
+                    2 -> SignInGateScreen()
+                    3 -> com.daybook.app.ui.components.AppLoadingScreen(status = "Getting things ready…")
+                    4 -> {
                         // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 3 (D2) — show the tour wizard to
                         // EVERY first login, not just the ones with no derivable name. A name
                         // silently derivable from the Google profile (`derived != null`) skips
@@ -396,37 +462,13 @@ class MainActivity : FragmentActivity() {
                         OnboardingScreen(
                             viewModel = onboardingViewModel,
                             onOpenAddHabit = { pendingOpenAddHabit.value = true },
-                            onAllowNotifications = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                            },
-                            onAllowExactAlarms = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    runCatching {
-                                        startActivity(
-                                            Intent(
-                                                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                                                Uri.parse("package:$packageName")
-                                            )
-                                        )
-                                    }
-                                }
-                            },
-                            onAllowBattery = {
-                                runCatching {
-                                    startActivity(
-                                        Intent(
-                                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                            Uri.parse("package:$packageName")
-                                        )
-                                    )
-                                }
-                            }
+                            onAllowNotifications = onboardingAllowNotifications,
+                            onAllowExactAlarms = ::onboardingAllowExactAlarms,
+                            onAllowBattery = ::onboardingAllowBattery
                         )
                     }
                     else -> MainApp()
-                }
+                } }
             }
         }
     }
@@ -499,6 +541,9 @@ class MainActivity : FragmentActivity() {
      * combinatorial). `setTheme` still picks the Dark/Light base theme so the status-bar icon
      * polarity stays correct.
      */
+    /** True once auth + onboarding flag are resolved (or the 1.5s cap fires); releases the splash. */
+    @Volatile private var launchGateReady = false
+
     private fun applyWindowTheme() {
         val dark = when (com.daybook.app.data.ThemePrefs.read(this)) {
             "DARK" -> true
@@ -531,6 +576,10 @@ class MainActivity : FragmentActivity() {
         val occId = intent?.getStringExtra(NotificationUtils.EXTRA_OPEN_OCCURRENCE_ID)
             ?.takeIf(::isValidOccurrenceId) ?: return
         val isHabit = intent.getBooleanExtra(NotificationUtils.EXTRA_OPEN_IS_HABIT, false)
+        if (intent.getBooleanExtra(NotificationUtils.EXTRA_OPEN_HYDRATION, false)) {
+            deepLinkHydration.value = occId
+            return
+        }
         deepLinkOccurrence.value = occId to isHabit
     }
 
@@ -552,6 +601,31 @@ class MainActivity : FragmentActivity() {
             initialPage = com.daybook.app.ui.NavConfig.landingIndex(defaultLandingTab, visibleRoutes),
             pageCount = { visibleRoutes.size }
         )
+
+        // Theme redesign (plan §5) — one-time "Pick a look" sheet for upgraded users. MainApp only
+        // composes after the lock/auth/onboarding gate, and the route check keeps it on Today.
+        // `seen` is persisted BEFORE the sheet shows (the latch below keeps it up for this
+        // composition), so every dismiss path - Skip, swipe, back, process death - leaves it set.
+        val sheetThemeId by onboardingViewModel.themeId.collectAsStateWithLifecycle()
+        val sheetThemeSeen by onboardingViewModel.themeOnboardingSeen.collectAsStateWithLifecycle()
+        val sheetBackEntry by navController.currentBackStackEntryAsState()
+        var themeSheetOpen by remember { mutableStateOf(false) }
+        val themeSheetEligible = !sheetThemeSeen && sheetBackEntry?.destination?.route == "main"
+        LaunchedEffect(themeSheetEligible) {
+            if (themeSheetEligible && !themeSheetOpen) {
+                onboardingViewModel.setThemeOnboardingSeen(true)
+                themeSheetOpen = true
+            }
+        }
+        if (themeSheetOpen) {
+            com.daybook.app.ui.theme.ThemeOnboardingSheet(
+                onApply = { id ->
+                    onboardingViewModel.setThemeId(id)
+                    themeSheetOpen = false
+                },
+                onDismiss = { themeSheetOpen = false }
+            )
+        }
 
         // UX overhaul item 1 — onboarding's "Create your first habit" link opens Add Habit once
         // the app is actually mounted (the nav graph doesn't exist during the onboarding gate).
@@ -738,17 +812,24 @@ class MainActivity : FragmentActivity() {
                 goToPage(0)
             }
         }
+        // Plan §7.2.4 — hydration notification tap: enter Beast Mode's landing; the landing page
+        // consumes [deepLinkHydration] and opens the dialog (works for cold start / unlock because
+        // the state outlives the lock gate and MainApp only composes after it).
+        val pendingHydrationLink by deepLinkHydration.collectAsStateWithLifecycle()
+        LaunchedEffect(pendingHydrationLink) {
+            if (pendingHydrationLink != null) {
+                goWorkout()
+                goToBeastPage(WorkoutRoutes.NAV.indexOf(WorkoutRoutes.LIBRARY).coerceAtLeast(0))
+            }
+        }
         // User request — a single tap on "Today" must work (and haptic) from inside Beast Mode
         // exactly like every other tab, not just the long-press-to-exit gesture. "beast_today" is
         // a synthetic route id (never a WorkoutRoutes.NAV member, and never equal to
         // beastCurrentRoute below) so the shared BottomNav's `item.route != currentRoute` haptic
         // check always fires for it, and this callback special-cases it to exitBeastMode() instead
         // of resolving it against WorkoutRoutes.NAV (where indexOf would coerce to page 0).
-        val onSelectBeastRoute: (String) -> Unit = remember(goToBeastPage, exitBeastMode) {
-            { route ->
-                if (route == BEAST_TODAY_ROUTE) exitBeastMode()
-                else goToBeastPage(WorkoutRoutes.NAV.indexOf(route).coerceAtLeast(0))
-            }
+        val onSelectBeastRoute: (String) -> Unit = remember(goToBeastPage) {
+            { route -> goToBeastPage(WorkoutRoutes.NAV.indexOf(route).coerceAtLeast(0)) }
         }
         val goWorkoutSettings: () -> Unit = remember(navController) {
             { navController.navigate(WorkoutRoutes.SETTINGS) }
@@ -819,6 +900,11 @@ class MainActivity : FragmentActivity() {
         val inBeastNav = backStackRoute == WorkoutRoutes.HOME
         val inBeast = backStackRoute in WorkoutRoutes.ALL
         val showNav = onMain || inBeastNav
+        // Independent per-mode theming: DaybookTheme (outermost) picks the Daybook or Beast palette from this.
+        androidx.compose.runtime.SideEffect {
+            com.daybook.app.ui.theme.AppModeState.current =
+                if (inBeast) com.daybook.app.ui.theme.AppMode.Beast else com.daybook.app.ui.theme.AppMode.Daybook
+        }
         // The pill nav still keys off a route string; on the Beast Mode pager it tracks the
         // settled page the same way `currentRoute` tracks `settledPage` for "main" above.
         val beastCurrentRoute = WorkoutRoutes.NAV.getOrElse(beastSettledPage) { WorkoutRoutes.HOME }
@@ -828,8 +914,9 @@ class MainActivity : FragmentActivity() {
         // instead of being reachable only via the hidden long-press-to-exit gesture.
         val beastNavItems = remember(workoutIcon, homeIcon) {
             listOf(
-                NavItemSpec(BEAST_TODAY_ROUTE, homeIcon, "Today"),
-                NavItemSpec(WorkoutRoutes.HOME, workoutIcon, "Routines"),
+                // Mode switching lives in the visible ModeSwitch pill (headers); this item only
+                // navigates to Beast Home and never exits Beast Mode.
+                NavItemSpec(WorkoutRoutes.HOME, com.daybook.app.ui.icons.ModeIcons.Fire.outline, "Beast", com.daybook.app.ui.icons.ModeIcons.Fire.bold),
                 NavItemSpec(WorkoutRoutes.HISTORY, com.daybook.app.ui.icons.DaybookIcons.Clock, "History"),
                 // Round B (§7.4) — this slot's destination is repurposed to the Health tab; the
                 // exercise browser (BROWSE mode) survives only via PICK mode from a live session /
@@ -837,7 +924,7 @@ class MainActivity : FragmentActivity() {
                 NavItemSpec(WorkoutRoutes.LIBRARY, com.daybook.app.ui.icons.DaybookIcons.Heart, "Health"),
                 // Stretches (S4) — fifth pill item (Today + 4 pages); short label so it fits
                 // a 320dp-wide phone (64dp per item, single-line labels ellipsize).
-                NavItemSpec(WorkoutRoutes.STRETCHES, com.daybook.app.ui.icons.DaybookIcons.SelfImprovement, "Stretch")
+                NavItemSpec(WorkoutRoutes.STRETCHES, com.daybook.app.ui.icons.ModeIcons.Wave.outline, "Stretch", com.daybook.app.ui.icons.ModeIcons.Wave.bold)
             )
         }
 
@@ -848,8 +935,11 @@ class MainActivity : FragmentActivity() {
         // conditionally wrapped — see DaybookModeOverride's KDoc.
         val beastTheme by workoutThemePrefs.theme.collectAsStateWithLifecycle()
         val appThemeMode = com.daybook.app.ui.theme.ThemeMode.fromKeyOrDefault(appSettings.themeMode)
+        // Plan §6.1 — a non-LEGACY theme means Beast simply follows the app (override disabled);
+        // only LEGACY keeps Beast's own theme/dark-style override.
+        val outerThemeId = com.daybook.app.ui.theme.LocalThemeId.current
         com.daybook.app.ui.theme.DaybookModeOverride(
-            enabled = inBeast && !beastTheme.followsApp,
+            enabled = false, // Beast follows the app theme (palette decides style + dark/light)
             themeMode = beastTheme.themeMode ?: appThemeMode,
             darkStyle = beastTheme.darkStyle
                 ?: com.daybook.app.ui.theme.DarkStyle.fromKeyOrDefault(appSettings.darkStyle),
@@ -868,7 +958,46 @@ class MainActivity : FragmentActivity() {
             }
         }
         val appAccentColor = LocalAccent.current
-        val modeAccentColor = if (inBeast) workoutAccent.colorFor(isDark) else appAccentColor
+        val themeBeastAccent = com.daybook.app.ui.theme.LocalThemeBeastAccent.current
+        // Beast accent always follows the active palette (same theme options as the app).
+        val modeAccentColor = appAccentColor
+        // Visible Daybook <-> Beast switch (ModeSwitch pill) + circular-reveal wipe.
+        val modeTransition = com.daybook.app.ui.components.rememberModeTransitionState()
+        var lastDaybookAccent by remember { mutableStateOf(appAccentColor) }
+        androidx.compose.runtime.SideEffect { if (!inBeast) lastDaybookAccent = appAccentColor }
+        // Destination theme for the wipe: each mode's own stored palette (follow-phone ids resolved
+        // with the system dark flag), so the reveal lands exactly on that mode's canvas.
+        val modeDaybookId by remember {
+            appSettingsRepository.observeThemeId(com.daybook.app.ui.theme.AppMode.Daybook)
+        }.collectAsStateWithLifecycle(initialValue = outerThemeId)
+        val modeBeastId by remember {
+            appSettingsRepository.observeThemeId(com.daybook.app.ui.theme.AppMode.Beast)
+        }.collectAsStateWithLifecycle(initialValue = com.daybook.app.ui.theme.BEAST_DEFAULT_THEME_ID)
+        val sysDark = androidx.compose.foundation.isSystemInDarkTheme()
+        val fromBgNow = com.daybook.app.ui.theme.DaybookColors.Bg
+        val fromAccentNow = appAccentColor
+        val modeSwitchController = com.daybook.app.ui.components.ModeSwitchController(inBeast) { origin ->
+            val toBeast = !inBeast
+            val storedId = if (toBeast) modeBeastId.takeUnless { it.isBlank() || it == "FOLLOW" } ?: modeDaybookId
+                else modeDaybookId
+            val pal = com.daybook.app.ui.theme.themeOf(
+                com.daybook.app.ui.theme.resolveThemeId(storedId, sysDark, beast = toBeast)
+            )
+            val typo = if (toBeast) com.daybook.app.ui.theme.beastBaseTypography(pal.style)
+                else com.daybook.app.ui.theme.daybookTypographyFor(pal.style)
+            modeTransition.start(
+                origin,
+                com.daybook.app.ui.components.ModeTransitionSpec(
+                    bg = pal.bg, surface = pal.surface1, accent = pal.accent, accent2 = pal.accent2,
+                    text = pal.textPrimary, style = pal.style, font = typo.displayLarge.fontFamily,
+                    fromBg = fromBgNow, fromAccent = fromAccentNow,
+                    emoji = if (toBeast) "\uD83D\uDD25" else "\uD83D\uDCD3",
+                    word = if (toBeast) "BEAST MODE" else "DAYBOOK"
+                )
+            ) {
+                if (toBeast) goWorkout() else exitBeastMode()
+            }
+        }
 
         // v0.5.3 Phase 4 (§4.8 / §4.11) — the PaddingValues overload; `fabPresent = true` folds
         // the Habits/Intake FAB clearance into the list padding so the FAB stops overlapping the
@@ -880,7 +1009,11 @@ class MainActivity : FragmentActivity() {
         // detail/form route keep the app accent exactly as today.
         androidx.compose.runtime.CompositionLocalProvider(
             LocalAccent provides modeAccentColor,
-            LocalOnAccent provides onAccentInk(modeAccentColor)
+            LocalOnAccent provides onAccentInk(modeAccentColor),
+            // Fallback ink for any Text/Icon that sets no colour (the default is black, invisible on dark themes).
+            androidx.compose.material3.LocalContentColor provides DaybookColors.TextPrimary,
+            com.daybook.app.ui.icons.LocalIconFlavor provides
+                (if (inBeast) com.daybook.app.ui.icons.IconFlavor.Bold else com.daybook.app.ui.icons.IconFlavor.Outline)
         ) {
         // User request — bold fonts (AND, separately, an optional different typeface) scoped to
         // Beast Mode only. `beastFontOverride` is Beast Mode's own font pick from its Settings
@@ -894,51 +1027,50 @@ class MainActivity : FragmentActivity() {
         val appTypography = androidx.compose.material3.MaterialTheme.typography
         val baseTypography = if (inBeast && beastFontOverride != null) {
             remember(beastFontOverride) { com.daybook.app.ui.theme.daybookTypography(beastFontOverride!!) }
+        } else if (inBeast) {
+            // Beast's own pairing (bold Space Grotesk over Inter), not the Daybook style's.
+            val beastStyle = com.daybook.app.ui.theme.LocalPalette.current.style
+            remember(beastStyle) { com.daybook.app.ui.theme.beastBaseTypography(beastStyle) }
         } else appTypography
         val scopedTypography = if (inBeast) {
             remember(baseTypography) { com.daybook.app.ui.workout.beast.beastTypography(baseTypography) }
         } else baseTypography
-        androidx.compose.material3.MaterialTheme(
-            colorScheme = androidx.compose.material3.MaterialTheme.colorScheme,
+        com.daybook.app.ui.workout.beast.BeastMaterialTheme(
+            inBeast = inBeast,
+            accent = modeAccentColor,
             typography = scopedTypography,
-            shapes = androidx.compose.material3.MaterialTheme.shapes
+            // The Beast pairing (beastBaseTypography) is already applied above; Figtree-for-all would override it.
+            beastFont = false
         ) {
+        val glassSettings by glassPrefs.settings.collectAsStateWithLifecycle()
+        androidx.compose.runtime.CompositionLocalProvider(
+            com.daybook.app.ui.components.LocalModeSwitch provides modeSwitchController,
+            com.daybook.app.ui.theme.LocalGlass provides glassSettings
+        ) {
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
         DaybookScaffold(
             showNav = showNav,
             currentRoute = if (onMain) currentRoute else if (inBeastNav) beastCurrentRoute else backStackRoute,
             navItems = if (inBeastNav) beastNavItems else navItems,
             onSelectRoute = if (inBeastNav) onSelectBeastRoute else onSelectRoute,
-            fabPresent = true,
+            fabPresent = false,
             // A5 (§3.6.1/§3.6.8) — one mechanism, two configurations: hold Today to enter, hold
             // Beast Mode's own leftmost item (Routines) to leave.
-            onLongSelect = if (inBeastNav) { _ -> exitBeastMode() } else { _ ->
-                if (appSettings.workoutHintState < 2) {
-                    scope.launch { runCatching { appSettingsRepository.setWorkoutHintState(2) } }
-                }
-                goWorkout()
-            },
-            longPressRoute = if (inBeastNav) WorkoutRoutes.HOME else "home",
-            longPressLabel = if (inBeastNav) "Leave Beast Mode" else "Start a workout",
-            hintDotRoutes = if (!inBeastNav && appSettings.workoutHintState < 2) setOf("home") else emptySet(),
+            // Long-press mode switching removed: the visible ModeSwitch pill is the one way.
+            onLongSelect = null,
+            longPressRoute = null,
+            longPressLabel = null,
+            hintDotRoutes = emptySet(),
             // A5 (§3.6.3 a) — the one-time coach-mark, `main` only, `workout_hint_state == 0`.
-            coachMark = if (onMain && appSettings.workoutHintState == 0) { navClearance ->
-                var shown by remember { mutableStateOf(false) }
-                LaunchedEffect(Unit) { kotlinx.coroutines.delay(600); shown = true }
-                if (shown) {
-                    NavCoachMark(
-                        text = "Hold \"Today\" to start a workout.",
-                        actionLabel = "Got it",
-                        bottomClearance = navClearance,
-                        onDismiss = {
-                            scope.launch { runCatching { appSettingsRepository.setWorkoutHintState(1) } }
-                        }
-                    )
-                }
-            } else null
+            coachMark = null
         ) { scaffoldPadding ->
             NavHost(
                 navController = navController,
                 startDestination = "main",
+                // Edge-to-edge (decorFitsSystemWindows=false): adjustResize no longer shrinks the
+                // window on API 30+, so lift every screen above the keyboard here. Nested
+                // imePadding() calls see the inset already consumed, so nothing doubles.
+                modifier = Modifier.imePadding(),
                 // v0.5.3 Phase 4 (§4.7) — literal tween durations → Motion tokens.
                 // rec 4 — reduce-motion drops the slide/scale, keeping a plain cross-fade.
                 // BEAST_MODE_REDESIGN_PLAN.md follow-up — crossing the main/Beast Mode boundary
@@ -946,20 +1078,24 @@ class MainActivity : FragmentActivity() {
                 // slide/scale every other nav transition uses, so entering/leaving the mode reads
                 // as a deliberate shift into a different visual language, not just another push.
                 enterTransition = {
-                    if (crossesIntoBeast(initialState, targetState)) beastEnter(reduceMotion)
-                    else if (reduceMotion) fadeIn() else Motion.navEnter
+                    if (modeTransition.flipping) EnterTransition.None
+                    else if (crossesIntoBeast(initialState, targetState)) beastEnter(reduceMotion)
+                    else if (reduceMotion) fadeIn() else slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 8 } + fadeIn(tween(240, delayMillis = 50))
                 },
                 exitTransition = {
-                    if (crossesIntoBeast(initialState, targetState)) beastExit(reduceMotion)
-                    else if (reduceMotion) fadeOut() else fadeOut(tween(110)) + scaleOut(targetScale = 0.98f)
+                    if (modeTransition.flipping) ExitTransition.None
+                    else if (crossesIntoBeast(initialState, targetState)) beastExit(reduceMotion)
+                    else if (reduceMotion) fadeOut() else slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { -it / 10 } + fadeOut(tween(160))
                 },
                 popEnterTransition = {
-                    if (crossesOutOfBeast(initialState, targetState)) beastPopEnter(reduceMotion)
-                    else if (reduceMotion) fadeIn() else fadeIn(tween(160)) + scaleIn(initialScale = 0.98f)
+                    if (modeTransition.flipping) EnterTransition.None
+                    else if (crossesOutOfBeast(initialState, targetState)) beastPopEnter(reduceMotion)
+                    else if (reduceMotion) fadeIn() else slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { -it / 10 } + fadeIn(tween(240, delayMillis = 50))
                 },
                 popExitTransition = {
-                    if (crossesOutOfBeast(initialState, targetState)) beastPopExit(reduceMotion)
-                    else if (reduceMotion) fadeOut() else fadeOut(tween(110)) + slideOutH()
+                    if (modeTransition.flipping) ExitTransition.None
+                    else if (crossesOutOfBeast(initialState, targetState)) beastPopExit(reduceMotion)
+                    else if (reduceMotion) fadeOut() else slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 8 } + fadeOut(tween(160))
                 }
             ) {
                 composable("main") {
@@ -1015,7 +1151,8 @@ class MainActivity : FragmentActivity() {
                             else -> com.daybook.app.ui.report.DailyReportScreen(
                                 contentPadding = scaffoldPadding,
                                 onNavigateToSettings = goSettings,
-                                onOpenAiExclusions = { scope -> navController.navigate("settings_ai_exclusions/$scope") }
+                                onOpenAiExclusions = { scope -> navController.navigate("settings_ai_exclusions/$scope") },
+                                onOpenAiProviders = { navController.navigate("settings_ai_providers") }
                             )
                         }
                     }
@@ -1032,7 +1169,8 @@ class MainActivity : FragmentActivity() {
                         onOpenAbout = { navController.navigate("settings_about") },
                         onOpenAiProviders = { navController.navigate("settings_ai_providers") },
                         onOpenDailyReportAi = { navController.navigate("settings_daily_report_ai") },
-                        onOpenWorkout = goWorkout
+                        onOpenWorkout = goWorkout,
+                        onOpenBeastSettings = goWorkoutSettings
                     )
                 }
                 composable("settings_ai_providers") {
@@ -1060,7 +1198,22 @@ class MainActivity : FragmentActivity() {
                     )
                 }
                 composable("settings_appearance") {
-                    AppearanceSettingsScreen(onNavigateBack = { navController.popBackStack() })
+                    AppearanceSettingsScreen(
+                        onNavigateBack = { navController.popBackStack() },
+                        onOpenTheme = { mode -> navController.navigate("settings_theme?mode=$mode") }
+                    )
+                }
+                // Per-mode theme editor. Optional ?mode=DAYBOOK|BEAST preselects the tab.
+                composable(
+                    "settings_theme?mode={mode}",
+                    arguments = listOf(androidx.navigation.navArgument("mode") {
+                        type = androidx.navigation.NavType.StringType; defaultValue = ""
+                    })
+                ) { entry ->
+                    com.daybook.app.ui.settings.ThemeSettingsScreen(
+                        onNavigateBack = { navController.popBackStack() },
+                        initialMode = com.daybook.app.ui.theme.AppMode.fromKeyOrDefault(entry.arguments?.getString("mode"))
+                    )
                 }
                 composable("settings_today") {
                     TodayCalendarSettingsScreen(onNavigateBack = { navController.popBackStack() })
@@ -1068,16 +1221,37 @@ class MainActivity : FragmentActivity() {
                 composable("settings_about") {
                     com.daybook.app.ui.settings.AboutSettingsScreen(
                         onNavigateBack = { navController.popBackStack() },
-                        onReplayTour = { navController.navigate("onboarding_review") }
+                        onReplayTour = { navController.navigate("onboarding_review") },
+                        onPreviewFullFlow = { navController.navigate("onboarding_preview") }
                     )
                 }
                 composable("onboarding_review") {
+                    // Tour only, never persists. configureReview() runs before the first frame
+                    // (remember) so the screen never flashes the name step.
                     val reviewVm: OnboardingViewModel =
                         androidx.hilt.navigation.compose.hiltViewModel()
-                    LaunchedEffect(Unit) { reviewVm.configureReview() }
+                    remember(reviewVm) { reviewVm.configureReview() }
                     OnboardingScreen(
                         viewModel = reviewVm,
-                        onExitReview = { navController.popBackStack() }
+                        onOpenAiProviders = { navController.navigate("settings_ai_providers") },
+                        onExitReview = { navController.popBackStack() },
+                        onAllowNotifications = onboardingAllowNotifications,
+                        onAllowExactAlarms = ::onboardingAllowExactAlarms,
+                        onAllowBattery = ::onboardingAllowBattery
+                    )
+                }
+                composable("onboarding_preview") {
+                    // Full first-run flow (name, theme, tour, permissions), non-persisting.
+                    val previewVm: OnboardingViewModel =
+                        androidx.hilt.navigation.compose.hiltViewModel()
+                    remember(previewVm) { previewVm.configurePreview() }
+                    OnboardingScreen(
+                        viewModel = previewVm,
+                        onOpenAiProviders = { navController.navigate("settings_ai_providers") },
+                        onExitReview = { navController.popBackStack() },
+                        onAllowNotifications = onboardingAllowNotifications,
+                        onAllowExactAlarms = ::onboardingAllowExactAlarms,
+                        onAllowBattery = ::onboardingAllowBattery
                     )
                 }
                 composable("settings_notifications") {
@@ -1182,7 +1356,10 @@ class MainActivity : FragmentActivity() {
                             // call sites: the live session's / routine editor's "+ Add Exercise").
                             WorkoutRoutes.LIBRARY -> com.daybook.app.ui.workout.health.HealthTabScreen(
                                 contentPadding = scaffoldPadding,
-                                onOpenSettings = goWorkoutSettings
+                                onOpenSettings = goWorkoutSettings,
+                                // Hydration now lives on the Health tab: a reminder tap lands here.
+                                hydrationDeepLink = pendingHydrationLink,
+                                onHydrationDeepLinkConsumed = { deepLinkHydration.value = null }
                             )
                             // Stretches (S4) — explicit branch: the `else` below is Routines, so a
                             // missing branch would silently render Routines on the new page.
@@ -1192,7 +1369,10 @@ class MainActivity : FragmentActivity() {
                                 onEditRoutine = { id -> goStretchRoutineEdit(id) },
                                 onNewStretch = { goStretchEdit(null) },
                                 onEditStretch = { id -> goStretchEdit(id) },
-                                onOpenRunner = goStretchRunner
+                                onOpenRunner = goStretchRunner,
+                                onBuildWithAi = { navController.navigate(WorkoutRoutes.STRETCH_AI) { launchSingleTop = true } },
+                                onEditRoutineWithAi = { id -> navController.navigate(WorkoutRoutes.stretchAiEdit(id)) { launchSingleTop = true } },
+                                onAiStretch = { id -> navController.navigate(WorkoutRoutes.stretchAiOne(id)) { launchSingleTop = true } }
                             )
                             else -> WorkoutHomeScreen(
                                 contentPadding = scaffoldPadding,
@@ -1200,6 +1380,8 @@ class MainActivity : FragmentActivity() {
                                 onStartSession = goWorkoutSession,
                                 onNewRoutine = { goRoutineEdit(null) },
                                 onEditRoutine = { id -> goRoutineEdit(id) },
+                                onBuildWithAi = { navController.navigate(WorkoutRoutes.AI_ROUTINE) { launchSingleTop = true } },
+                                onEditRoutineWithAi = { id -> navController.navigate(WorkoutRoutes.aiRoutineEdit(id)) { launchSingleTop = true } },
                                 onFixExerciseDetails = { navController.navigate(WorkoutRoutes.exerciseReview()) }
                             )
                         }
@@ -1210,7 +1392,15 @@ class MainActivity : FragmentActivity() {
                         onNavigateBack = { navController.popBackStack() },
                         onLeaveBeastMode = exitBeastMode,
                         onImportFromHevy = goSettingsData,
-                        onFixExerciseDetails = { navController.navigate(WorkoutRoutes.exerciseReview()) }
+                        onFixExerciseDetails = { navController.navigate(WorkoutRoutes.exerciseReview()) },
+                        onOpenTheme = { navController.navigate("settings_theme?mode=BEAST") },
+                        onOpenLibraryAudit = { navController.navigate(WorkoutRoutes.LIBRARY_AUDIT) { launchSingleTop = true } }
+                    )
+                }
+                composable(WorkoutRoutes.LIBRARY_AUDIT) {
+                    com.daybook.app.ui.workout.audit.LibraryAuditScreen(
+                        onNavigateBack = { navController.popBackStack() },
+                        onOpenAiProviders = { navController.navigate("settings_ai_providers") }
                     )
                 }
                 composable(WorkoutRoutes.PICK_EXERCISE) {
@@ -1256,6 +1446,7 @@ class MainActivity : FragmentActivity() {
                     RoutineEditScreen(
                         onNavigateBack = { navController.popBackStack() },
                         onPickExercise = goPickExercise,
+                        onEditWithAi = { id -> navController.navigate(WorkoutRoutes.aiRoutineEdit(id)) { launchSingleTop = true } },
                         viewModel = routineEditViewModel
                     )
                 }
@@ -1263,16 +1454,69 @@ class MainActivity : FragmentActivity() {
                     WorkoutRoutes.STRETCH_ROUTINE_EDIT,
                     arguments = listOf(navArgument("routineId") { type = NavType.StringType; nullable = true; defaultValue = null })
                 ) {
-                    com.daybook.app.ui.stretch.StretchRoutineEditScreen(onNavigateBack = { navController.popBackStack() })
+                    com.daybook.app.ui.stretch.StretchRoutineEditScreen(
+                        onNavigateBack = { navController.popBackStack() },
+                        onEditWithAi = { id ->
+                            navController.navigate(WorkoutRoutes.stretchAiEdit(id)) {
+                                popUpTo(WorkoutRoutes.STRETCH_ROUTINE_EDIT) { inclusive = true }
+                            }
+                        }
+                    )
                 }
                 composable(
                     WorkoutRoutes.STRETCH_EDIT,
                     arguments = listOf(navArgument("stretchId") { type = NavType.StringType; nullable = true; defaultValue = null })
                 ) {
-                    com.daybook.app.ui.stretch.StretchEditScreen(onNavigateBack = { navController.popBackStack() })
+                    com.daybook.app.ui.stretch.StretchEditScreen(
+                        onNavigateBack = { navController.popBackStack() },
+                        onImproveWithAi = { id ->
+                            navController.navigate(WorkoutRoutes.stretchAiOne(id)) {
+                                popUpTo(WorkoutRoutes.STRETCH_EDIT) { inclusive = true }
+                            }
+                        }
+                    )
                 }
                 composable(WorkoutRoutes.STRETCH_RUN) {
                     com.daybook.app.ui.stretch.StretchRunnerScreen(onNavigateBack = { navController.popBackStack() })
+                }
+                composable(WorkoutRoutes.STRETCH_AI) {
+                    com.daybook.app.ui.stretch.ai.StretchAiBuilderScreen(
+                        onNavigateBack = { navController.popBackStack() },
+                        onOpenAiProviders = { navController.navigate("settings_ai_providers") }
+                    )
+                }
+                composable(
+                    WorkoutRoutes.AI_ROUTINE_EDIT,
+                    arguments = listOf(navArgument("routineId") { type = NavType.StringType; nullable = true; defaultValue = null })
+                ) {
+                    com.daybook.app.ui.workout.ai.AiRoutineEditScreen(
+                        onNavigateBack = { navController.popBackStack() },
+                        onOpenAiProviders = { navController.navigate("settings_ai_providers") }
+                    )
+                }
+                composable(
+                    WorkoutRoutes.STRETCH_AI_EDIT,
+                    arguments = listOf(navArgument("routineId") { type = NavType.StringType })
+                ) {
+                    com.daybook.app.ui.stretch.ai.StretchAiEditScreen(
+                        onNavigateBack = { navController.popBackStack() },
+                        onOpenAiProviders = { navController.navigate("settings_ai_providers") }
+                    )
+                }
+                composable(
+                    WorkoutRoutes.STRETCH_AI_ONE,
+                    arguments = listOf(navArgument("stretchId") { type = NavType.StringType; nullable = true; defaultValue = null })
+                ) {
+                    com.daybook.app.ui.stretch.ai.StretchAiSingleScreen(
+                        onNavigateBack = { navController.popBackStack() },
+                        onOpenAiProviders = { navController.navigate("settings_ai_providers") }
+                    )
+                }
+                composable(WorkoutRoutes.AI_ROUTINE) {
+                    com.daybook.app.ui.workout.ai.AiRoutineBuilderScreen(
+                        onNavigateBack = { navController.popBackStack() },
+                        onOpenAiProviders = { navController.navigate("settings_ai_providers") }
+                    )
                 }
                 composable(WorkoutRoutes.SESSION) { backStackEntry ->
                     val sessionId = backStackEntry.arguments?.getString("sessionId") ?: ""
@@ -1304,6 +1548,9 @@ class MainActivity : FragmentActivity() {
                     )
                 }
             }
+        }
+        com.daybook.app.ui.components.ModeTransitionOverlay(modeTransition)
+        }
         }
         }
         }
@@ -1346,4 +1593,3 @@ private const val KEY_ALARM_PERMISSION_ASKED = "alarm_permission_asked"
 
 /** Synthetic Beast Mode nav route id for the "Today" item — never a real NavHost destination and
  *  never a member of [WorkoutRoutes.NAV]; `onSelectBeastRoute` special-cases it to `exitBeastMode()`. */
-private const val BEAST_TODAY_ROUTE = "beast_today"

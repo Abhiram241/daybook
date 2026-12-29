@@ -89,7 +89,10 @@ import com.daybook.app.util.enums.Converters
     // v40 (multi-day snooze + perf): app_settings.cooldown_started_epoch, the device-local
     // item_snoozes table, and four lookup indexes (MIGRATION_39_40). item_snoozes is never in
     // DATA_TABLES/BackupModel/ContentHash.
-], version = 41, exportSchema = true)
+    // v42 (theme redesign): app_settings.theme_id/theme_onboarding_seen/hydration_moved_hint_seen +
+    // habits.is_untimed (MIGRATION_41_42).
+    // v43 (independent per-mode theming): app_settings.beast_theme_id (MIGRATION_42_43).
+], version = 43, exportSchema = true)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun habitDao(): HabitDao

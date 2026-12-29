@@ -11,4 +11,5 @@
     <color name="background_light">#FBFBF9</color>
     <color name="signal_teal">#2DD4BF</color>
     <color name="black">#000000</color>
+    <color name="splash_icon_disc">#FBF6EE</color>
 </resources>

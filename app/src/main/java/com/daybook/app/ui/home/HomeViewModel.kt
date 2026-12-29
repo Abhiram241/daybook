@@ -1,5 +1,7 @@
 package com.daybook.app.ui.home
 
+import com.daybook.app.data.hydration.excludingHydration
+import com.daybook.app.data.hydration.shouldShowHydrationMovedHint
 import com.daybook.app.util.safeLaunch
 
 import androidx.compose.runtime.Immutable
@@ -442,6 +444,13 @@ class HomeViewModel @Inject constructor(
         .flowOn(Dispatchers.Default)
         .catch { com.daybook.app.util.recordUnhandledException(it) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** Plan §7.3 — one-time "Hydration moved to Beast Mode" hint on Today. */
+    val showHydrationMovedHint: StateFlow<Boolean> =
+        settings.map { shouldShowHydrationMovedHint(it) }.distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    fun dismissHydrationMovedHint() = safeLaunch { settingsRepository.setHydrationMovedHintSeen(true) }
+
     /** Owner feedback round 3 (2026-09-20) — goal/unit for the Today card's `HydrationAmountDialog`. */
     private data class HydrationDialogCfg(val goalMl: Int, val unit: String)
     private val hydrationDialogCfg: StateFlow<HydrationDialogCfg> =
@@ -677,10 +686,13 @@ class HomeViewModel @Inject constructor(
         habitOccurrences: List<com.daybook.app.data.model.HabitOccurrence>,
         foodMedOccurrences: List<com.daybook.app.data.model.FoodMedOccurrence>,
         habits: List<Habit>,
-        tasks: List<FoodMedTask>,
+        allTasks: List<FoodMedTask>,
         checkin: String,
         clock24h: Boolean
     ): List<HomeItem> {
+        // Plan §7.2.2: the HYDRATION row is hidden from Today (its occurrences have no task here, so
+        // the occurrence loop skips them too); the alarm engine underneath is untouched.
+        val tasks = allTasks.excludingHydration()
         val isPastDay = date.isBefore(today)
         val isFutureDay = date.isAfter(today)
         val habitsById = habits.associateBy { it.id }
@@ -692,9 +704,19 @@ class HomeViewModel @Inject constructor(
         val foodMedOccIds = foodMedOccurrences.mapTo(HashSet()) { it.id }
 
         fun habitEffectiveTimes(h: Habit): List<java.time.LocalTime> {
+            // Plan §8: an untimed habit has exactly one all-day slot (the 23:59 sentinel).
+            if (com.daybook.app.data.habitIsEffectivelyUntimed(h.type, h.isUntimed)) {
+                return listOf(com.daybook.app.data.UNTIMED_SENTINEL_TIME)
+            }
             val json = if (h.type == com.daybook.app.data.model.HabitType.BATCH) checkin else h.timesJson
             return DateTimeUtils.jsonToTimes(json)
         }
+        // Plan §8: "All day" for an untimed habit's sentinel slot, else the formatted clock time.
+        fun habitTimeLabel(h: Habit, millis: Long): String =
+            if (com.daybook.app.data.habitIsEffectivelyUntimed(h.type, h.isUntimed) &&
+                com.daybook.app.data.isUntimedSentinelMillis(millis, zone)
+            ) "All day"
+            else DateTimeUtils.formatTime(DateTimeUtils.timestampToLocalTime(millis), clock24h)
 
         habitOccurrences.forEach { occurrence ->
             val h = habitsById[occurrence.habitId] ?: return@forEach
@@ -716,9 +738,7 @@ class HomeViewModel @Inject constructor(
                     subtitle = h.description.takeIf { it.isNotBlank() },
                     iconKey = h.iconKey,
                     colorTag = h.colorTag.name,
-                    scheduledTime = DateTimeUtils.formatTime(
-                        DateTimeUtils.timestampToLocalTime(occurrence.scheduledFor), clock24h
-                    ),
+                    scheduledTime = habitTimeLabel(h, occurrence.scheduledFor),
                     scheduledEpoch = occurrence.scheduledFor,
                     isHabit = true,
                     detailId = h.id,
@@ -790,6 +810,11 @@ class HomeViewModel @Inject constructor(
                 if (h.type == com.daybook.app.data.model.HabitType.STREAK) return@forEach
                 if (!canBackfill(date, today, h.createdAt, h.activeDaysJson, h.isArchived)) return@forEach
                 val isJournalHabit = h.type == com.daybook.app.data.model.HabitType.JOURNAL
+                // Plan §8.3(7): an untimed habit already holding ANY row this day (e.g. a completed
+                // row from before a timed->untimed switch) must not get a second all-day slot.
+                if (com.daybook.app.data.habitIsEffectivelyUntimed(h.type, h.isUntimed) &&
+                    habitOccurrences.any { it.habitId == h.id }
+                ) return@forEach
                 habitEffectiveTimes(h).forEach { t ->
                     val millis = date.atTime(t).atZone(zone).toInstant().toEpochMilli()
                     if ("${h.id}:$millis" in habitOccIds) return@forEach
@@ -800,7 +825,7 @@ class HomeViewModel @Inject constructor(
                             subtitle = h.description.takeIf { it.isNotBlank() },
                             iconKey = h.iconKey,
                             colorTag = h.colorTag.name,
-                            scheduledTime = DateTimeUtils.formatTime(t, clock24h),
+                            scheduledTime = habitTimeLabel(h, millis),
                             scheduledEpoch = millis,
                             isHabit = true,
                             detailId = h.id,

@@ -17,6 +17,8 @@ import com.daybook.app.data.workout.SessionStats
 import com.daybook.app.data.workout.RestTimerPrefs
 import com.daybook.app.data.workout.sessionElapsedSeconds
 import com.daybook.app.data.workout.WeightUnit
+import com.daybook.app.data.workout.adjustTimer
+import com.daybook.app.data.workout.remainingSecondsCeil
 import com.daybook.app.data.workout.parseWeightUnit
 import com.daybook.app.data.workout.sessionStats
 import com.daybook.app.util.notification.NotificationUtils
@@ -38,6 +40,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import com.daybook.app.util.stateInSafe
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /** One exercise block, everything the set table needs, immutable primitives only (P5). */
@@ -50,7 +55,7 @@ data class BlockUi(
     val imageId: String? = null,
     val hasStartPeak: Boolean = false,
     // BEAST_MODE_REDESIGN_PLAN.md §3.7 — carried through so the block card can tint itself by
-    // muscle group instead of always CardTints.Neutral.
+    // muscle group instead of always BeastTints.Neutral.
     val primaryMuscle: MuscleGroup = MuscleGroup.OTHER,
     // Item 3 (Beast Mode round 2026-09-16) — carried through for `ExerciseThumbnail`'s equipment
     // fallback, the one axis of the picture chain this block didn't already have.
@@ -65,6 +70,13 @@ data class SessionUiState(
     val blocks: List<BlockUi> = emptyList(),
     val stats: SessionStats = SessionStats(0f, 0)
 )
+
+/** A running exercise (DURATION set) countdown. In-memory only; adjusts the CURRENT run, never the
+ *  saved set/routine target. */
+data class RunningSetTimer(val setId: String, val blockId: String, val endsAtMillis: Long, val totalSeconds: Int)
+
+/** UI projection of [RunningSetTimer]: whole seconds left (rounded up). */
+data class SetTimerUi(val setId: String, val blockId: String, val remainingSeconds: Long, val totalSeconds: Int)
 
 /** A6b (§3.7.1/§3.7.2) — the live log. Owns the elapsed-time ticker and the rest-timer ticker,
  *  the per-block PREVIOUS map and pre-session bests, sessionStats, and consumes
@@ -308,6 +320,97 @@ class WorkoutSessionViewModel @Inject constructor(
         restTimerPrefs.save(sessionId, endsAt, seconds)
     }
 
+    // ------------------------------------------------------------------------ set timer (timed sets)
+    // A DURATION set can be run as a countdown from its target. Held only in this ViewModel (the
+    // rest timer is the one with an OS alarm + persistence); the exercise-list sheet is plain UI
+    // state, so opening it never touches this.
+    private val _setTimer = MutableStateFlow<RunningSetTimer?>(null)
+    private var setTimerJob: Job? = null
+
+    val setTimer: kotlinx.coroutines.flow.StateFlow<SetTimerUi?> = _setTimer.flatMapLatest { t ->
+        if (t == null) {
+            kotlinx.coroutines.flow.flowOf<SetTimerUi?>(null)
+        } else {
+            kotlinx.coroutines.flow.flow {
+                while (true) {
+                    val now = System.currentTimeMillis()
+                    emit(SetTimerUi(t.setId, t.blockId, remainingSecondsCeil(t.endsAtMillis, now), t.totalSeconds))
+                    val ms = t.endsAtMillis - now
+                    if (ms <= 0L) break
+                    // Wake exactly when the displayed (rounded-up) second changes.
+                    delay((ms - 1) % 1000 + 1)
+                }
+            }
+        }
+    }.stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Starts the countdown for [setId] from its saved target. No-op without a positive target,
+     *  for an already-completed set, or if a set timer is already running. */
+    fun startSetTimer(blockId: String, setId: String) {
+        if (_setTimer.value != null) return
+        val set = state.value.blocks.firstOrNull { it.block.id == blockId }
+            ?.sets?.firstOrNull { it.id == setId } ?: return
+        val seconds = set.durationSeconds?.takeIf { it > 0 } ?: return
+        if (set.completedAt != null) return
+        _setTimer.value = RunningSetTimer(
+            setId, blockId, System.currentTimeMillis() + seconds * 1000L, seconds
+        )
+        armSetTimerJob()
+    }
+
+    fun stopSetTimer() {
+        setTimerJob?.cancel()
+        setTimerJob = null
+        _setTimer.value = null
+    }
+
+    /** +/- seconds on the running exercise clock. Clamped at zero; reaching zero completes the set
+     *  exactly like running out naturally. Never touches the saved target. */
+    fun adjustSetTimer(deltaSeconds: Int) {
+        val t = _setTimer.value ?: return
+        val adj = adjustTimer(t.endsAtMillis, t.totalSeconds, deltaSeconds, System.currentTimeMillis())
+        _setTimer.value = t.copy(endsAtMillis = adj.endsAtMillis, totalSeconds = adj.totalSeconds)
+        armSetTimerJob()
+    }
+
+    private fun armSetTimerJob() {
+        setTimerJob?.cancel()
+        setTimerJob = viewModelScope.launch {
+            val t = _setTimer.value ?: return@launch
+            val ms = t.endsAtMillis - System.currentTimeMillis()
+            if (ms > 0) delay(ms)
+            // Still the same run (not stopped/adjusted meanwhile; adjusting re-arms this job).
+            if (_setTimer.value == t) onSetTimerFinished(t)
+        }
+    }
+
+    private suspend fun onSetTimerFinished(t: RunningSetTimer) {
+        _setTimer.value = null
+        val block = state.value.blocks.firstOrNull { it.block.id == t.blockId } ?: return
+        val set = block.sets.firstOrNull { it.id == t.setId } ?: return
+        if (set.completedAt != null) return
+        repo.toggleSetComplete(t.setId)
+        // Same rule as ticking a set by hand: the block's rest starts.
+        val rest = block.block.restSeconds
+        if (rest != null && rest > 0) startRest(rest)
+    }
+
+    /** +/- seconds on the running rest. Moves the in-memory end, the persisted end and RE-ARMS the
+     *  single rest alarm (cancel, then schedule at the new end; same PendingIntent slot, so never a
+     *  duplicate). Clamped at "now": subtracting past zero fires the alarm immediately, i.e. the
+     *  rest completes normally. Ignored once the rest has already ended (alarm already fired). */
+    fun adjustRest(deltaSeconds: Int) {
+        val ends = _restEndsAt.value ?: return
+        val now = System.currentTimeMillis()
+        if (ends <= now) return
+        val adj = adjustTimer(ends, _restTotalSeconds.value ?: 0, deltaSeconds, now)
+        _restTotalSeconds.value = adj.totalSeconds
+        _restEndsAt.value = adj.endsAtMillis
+        notificationUtils.cancelRestAlarm()
+        notificationUtils.scheduleRestAlarm(adj.endsAtMillis)
+        restTimerPrefs.save(sessionId, adj.endsAtMillis, adj.totalSeconds)
+    }
+
     /** Item 4 — the cancellation matrix: called directly from the rest sheet's "Off" and from a
      *  set being un-completed (`WorkoutSessionScreen`'s `onToggleComplete`), and now also from
      *  every place below that ends the session or invalidates its sets (`finish`, `discard`,
@@ -398,6 +501,7 @@ class WorkoutSessionViewModel @Inject constructor(
     // from a stale composition-time snapshot, so a set-cell commit can't clobber a concurrent
     // `toggleSetComplete`.
     fun updateSetWeight(id: String, weightKg: Float?) = safeLaunch { repo.setSetWeight(id, weightKg) }
+    fun updateSetType(id: String, setType: String) = safeLaunch { repo.setSetType(id, setType) }
     fun updateSetReps(id: String, reps: Int?) = safeLaunch { repo.setSetReps(id, reps) }
     fun updateSetDuration(id: String, durationSeconds: Int?) = safeLaunch { repo.setSetDuration(id, durationSeconds) }
     fun updateSetDistance(id: String, distanceMeters: Float?) = safeLaunch { repo.setSetDistance(id, distanceMeters) }
@@ -406,11 +510,14 @@ class WorkoutSessionViewModel @Inject constructor(
     // timer to a specific set otherwise), so this cancels any active rest first — same blunt rule
     // `onToggleComplete`'s un-complete branch already applies. A no-op when no rest is running.
     fun deleteSet(id: String) = safeLaunch {
+        if (_setTimer.value?.setId == id) stopSetTimer()
         cancelRest()
         runCatchingCancellable { repo.deleteSet(id) }
             .onFailure { _errorMessage.value = "Couldn't delete that set."; _errorToken.value++ }
     }
     fun toggleSetComplete(id: String) = safeLaunch {
+        // A hand-ticked (or un-ticked) set ends its own running countdown.
+        if (_setTimer.value?.setId == id) stopSetTimer()
         runCatchingCancellable { repo.toggleSetComplete(id) }
             .onFailure { _errorMessage.value = "Couldn't update that set."; _errorToken.value++ }
     }
@@ -424,6 +531,7 @@ class WorkoutSessionViewModel @Inject constructor(
 
     fun finish() = safeLaunch {
         // Item 4 — the session is ending; a pending rest timer no longer refers to anything.
+        stopSetTimer()
         cancelRest()
         // Bug fix (BEAST_MODE_BUG_REPORT.md §1.5) — `finishSession` silently no-ops if the
         // session row is already gone (a race with a concurrent discard/sync eviction); only
@@ -438,6 +546,7 @@ class WorkoutSessionViewModel @Inject constructor(
 
     fun discard() = safeLaunch {
         // Item 4 — same reasoning as `finish()`.
+        stopSetTimer()
         cancelRest()
         runCatchingCancellable { repo.discardSession(sessionId) }
             .onFailure { _errorMessage.value = "Couldn't discard that workout."; _errorToken.value++; return@safeLaunch }

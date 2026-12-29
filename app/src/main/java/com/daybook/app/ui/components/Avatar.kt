@@ -6,8 +6,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Person
+import com.daybook.app.ui.icons.IconFlavor
+import com.daybook.app.ui.icons.LocalIconFlavor
+import com.daybook.app.ui.icons.ModeIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -68,7 +69,8 @@ fun Avatar(
     }
     box = box.semantics(mergeDescendants = true) { contentDescription = "Profile picture" }
     if (ring) {
-        box = box.border(1.dp, DaybookColors.Hairline, CircleShape)
+        box = if (LocalIconFlavor.current == IconFlavor.Bold) box.border(2.dp, accent, CircleShape)
+        else box.border(1.dp, DaybookColors.Hairline, CircleShape)
     }
 
     Box(modifier = box, contentAlignment = Alignment.Center) {
@@ -104,7 +106,7 @@ fun Avatar(
                 }
                 if (initials.isEmpty()) {
                     Icon(
-                        Icons.Filled.Person,
+                        ModeIcons.Account.current(),
                         contentDescription = null,
                         tint = DaybookColors.OnAccent,
                         modifier = Modifier.size(size * 0.52f)

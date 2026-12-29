@@ -1,5 +1,6 @@
 package com.daybook.app.ui.journal
 
+import com.daybook.app.ui.theme.themedScreenBg
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +36,8 @@ import com.daybook.app.ui.components.SoftCard
 import com.daybook.app.ui.components.StickySaveBar
 import com.daybook.app.ui.icons.DaybookIcons
 import com.daybook.app.ui.theme.CardTints
+import com.daybook.app.ui.components.SettingsIconTile
+import com.daybook.app.ui.icons.ModeIcons
 import com.daybook.app.ui.theme.DaybookColors
 import com.daybook.app.ui.theme.DaybookText
 import com.daybook.app.ui.theme.LocalAccent
@@ -68,7 +71,7 @@ fun HabitJournalChatScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(DaybookColors.Bg)
+            .themedScreenBg()
     ) {
         BackHeader(title = state.title.ifBlank { "Entry" }, onBack = onNavigateBack)
 
@@ -137,7 +140,8 @@ fun HabitJournalChatScreen(
 
 @Composable
 private fun QuestionBubble(text: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm), verticalAlignment = Alignment.Bottom) {
+        SettingsIconTile(ModeIcons.Sparkles.current())
         SoftCard(
             tint = CardTints.Neutral,
             contentPadding = 14.dp,
@@ -171,7 +175,7 @@ private fun AnswerBubble(text: String) {
 @Composable
 private fun SavedBubble() {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(Spacing.xs))
         androidx.compose.material3.Text(
             "✓ Entry saved",
             style = DaybookText.Metadata,
@@ -184,7 +188,7 @@ private fun SavedBubble() {
 @Composable
 private fun RejectedBubble(reason: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(Spacing.xs))
         androidx.compose.material3.Text(
             "Couldn't save: $reason",
             style = DaybookText.Metadata,

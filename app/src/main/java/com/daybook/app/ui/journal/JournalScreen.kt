@@ -1,5 +1,6 @@
 package com.daybook.app.ui.journal
 
+import com.daybook.app.ui.theme.themedScreenBg
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
@@ -30,6 +31,11 @@ import com.daybook.app.ui.components.StickySaveBar
 import com.daybook.app.ui.components.TextLink
 import com.daybook.app.ui.icons.DaybookIcons
 import com.daybook.app.ui.theme.DaybookColors
+import com.daybook.app.ui.theme.CardTints
+import com.daybook.app.ui.components.*
+import com.daybook.app.ui.icons.ModeIcons
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.daybook.app.ui.theme.DaybookText
 import com.daybook.app.ui.theme.Motion
 import com.daybook.app.ui.theme.Spacing
@@ -70,7 +76,7 @@ fun JournalScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(DaybookColors.Bg)
+            .themedScreenBg()
     ) {
         // v0.5.3 Phase 4 (§4.1) — pinned back header (owns the status-bar inset).
         BackHeader(title = state.title.ifBlank { "Entry" }, onBack = onBack)
@@ -89,50 +95,49 @@ fun JournalScreen(
         ) {
             item {
                 BigHeadline(state.title.ifBlank { "Entry" })   // v0.5.3 Phase 7 (#37)
-                Text(
-                    "Scheduled ${state.scheduledTime}",
-                    style = DaybookText.Metadata,
-                    color = DaybookColors.TextMuted
-                )
-                Spacer(Modifier.height(6.dp))
-                // v0.5.3 Phase 4 (§4.3) — TextLink primitive (44dp tap target). itemId is
-                // resolved asynchronously in the VM init, so a blank id is guarded out.
-                TextLink(
-                    "View history",
-                    onClick = { if (vm.itemId.isNotBlank()) onOpenHistory(vm.itemType, vm.itemId) },
-                    color = DaybookColors.TextMuted,
-                    leadingIcon = DaybookIcons.Clock
-                )
+                Spacer(Modifier.height(Spacing.xs))
+                SettingsCard {
+                    SettingsValueRow(
+                        icon = ModeIcons.Calendar.current(),
+                        title = "Scheduled",
+                        value = state.scheduledTime
+                    )
+                    SettingsRowDivider()
+                    // itemId is resolved asynchronously in the VM init, so a blank id is guarded out.
+                    SettingsNavRow(
+                        icon = ModeIcons.Timer.current(),
+                        title = "View history",
+                        onClick = { if (vm.itemId.isNotBlank()) onOpenHistory(vm.itemType, vm.itemId) }
+                    )
+                }
             }
 
             if (currentStep != null) {
                 item {
-                    // v0.5.4 Phase 4 — the "3 / 7" step indicator + a thin progress bar.
-                    Text(
-                        state.progressLabel,
-                        style = DaybookText.Metadata,
-                        color = DaybookColors.TextMuted
-                    )
-                    Spacer(Modifier.height(6.dp))
+                    // "3 / 7" step indicator + a thin rounded progress bar, in the UPPERCASE label style.
+                    SettingsSectionLabel("Question ${state.progressLabel}")
                     LinearProgressIndicator(
                         progress = { (state.index + 1).toFloat() / steps.size },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                        color = com.daybook.app.ui.theme.LocalAccent.current,
+                        trackColor = DaybookColors.Border
                     )
                 }
                 item {
-                    // v0.5.4 Phase 4 — question + answer field swap, keyed on the step index.
+                    // question + answer field swap, keyed on the step index, in one soft card.
                     Crossfade(
                         targetState = state.index,
                         animationSpec = Motion.fast(),
                         label = "journalStep"
                     ) { idx ->
                         val step = steps.getOrNull(idx) ?: return@Crossfade
-                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.listGap)) {
+                        SoftCard(tint = CardTints.Neutral, modifier = Modifier.fillMaxWidth()) {
                             Text(
                                 step.question,
                                 style = DaybookText.SectionTitle,
                                 color = DaybookColors.TextPrimary
                             )
+                            Spacer(Modifier.height(Spacing.md))
                             DaybookTextField(
                                 value = step.answer,
                                 onValueChange = vm::onAnswerChange,

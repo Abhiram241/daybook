@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.DateRange
@@ -40,9 +41,18 @@ import com.daybook.app.ui.components.BackHeader
 import com.daybook.app.ui.components.SectionHeader
 import com.daybook.app.ui.components.SegmentSpec
 import com.daybook.app.ui.components.SegmentedControl
-import com.daybook.app.ui.components.SettingsGroup
-import com.daybook.app.ui.components.SettingsRow
+import com.daybook.app.ui.components.SettingsDropdownRow
+import com.daybook.app.ui.components.SettingsNavRow
+import com.daybook.app.ui.components.SettingsNote
+import com.daybook.app.ui.components.SettingsPrimaryRow
 import com.daybook.app.ui.components.SettingsRowDivider
+import com.daybook.app.ui.components.SettingsScrollBody
+import com.daybook.app.ui.components.SettingsSection
+import com.daybook.app.ui.components.SettingsSegmentedRow
+import com.daybook.app.ui.components.SettingsSwitchRow
+import com.daybook.app.ui.components.SettingsValueRow
+import com.daybook.app.ui.components.SettingsVersionFooter
+import com.daybook.app.BuildConfig
 import com.daybook.app.ui.components.SortOption
 import com.daybook.app.ui.components.SortSheet
 import com.daybook.app.ui.components.Swatch
@@ -68,7 +78,7 @@ private val REST_OPTIONS = linkedMapOf(
  *  just returns to the hub (see [BackHandler] below) without touching `MainActivity`'s nav graph —
  *  same "gear -> hub -> sub-screen" depth the plan calls for, lower-risk than adding 5 new routes
  *  for what is, mechanically, one screen's internal navigation. */
-private enum class BeastSettingsSubScreen { APPEARANCE, WORKOUT_DEFAULTS, HEALTH_SYNC, DATA_SOURCES, IMPORT_BACKUP }
+private enum class BeastSettingsSubScreen { APPEARANCE, WORKOUT_DEFAULTS, HYDRATION, HEALTH_SYNC, DATA_SOURCES, IMPORT_BACKUP }
 
 /**
  * A7 (§3.8.2) — reachable ONLY from the gear on Beast Mode's landing header. Route
@@ -86,9 +96,15 @@ fun WorkoutSettingsScreen(
     onImportFromHevy: () -> Unit,
     // Item 2 (BEAST_MODE_ROUND_2026-09-16_PLAN.md) — "Fix exercise details" row below.
     onFixExerciseDetails: () -> Unit,
+    // Opens the per-mode theme editor on the Beast tab (route "settings_theme?mode=BEAST").
+    onOpenTheme: () -> Unit = {},
+    onOpenLibraryAudit: () -> Unit = {},
     viewModel: WorkoutSettingsViewModel = hiltViewModel()
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    // Plan §6.1 — non-LEGACY themes: Beast follows the app, so its own Appearance sub-screen is gone
+    // and the accent picker moves into Workout defaults.
+    val themeId = com.daybook.app.ui.theme.LocalThemeId.current
     val exercisesNeedingDetailsCount by viewModel.exercisesNeedingDetailsCount.collectAsStateWithLifecycle()
     val fontChoice by viewModel.fontChoice.collectAsStateWithLifecycle()
     val beastTheme by viewModel.beastTheme.collectAsStateWithLifecycle()
@@ -208,474 +224,323 @@ fun WorkoutSettingsScreen(
     var subScreen by remember { mutableStateOf<BeastSettingsSubScreen?>(null) }
     BackHandler(enabled = subScreen != null) { subScreen = null }
 
+    // Every page here is: pinned BackHeader + ONE scroll body (SettingsScrollBody handles keyboard and
+    // navigation-bar insets and takes the remaining height). No LazyColumn / nested scroller anywhere.
     Column(Modifier.fillMaxSize()) {
         when (subScreen) {
             null -> {
                 BackHeader(title = "Beast Mode settings", onBack = onNavigateBack)
-                LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = Spacing.screenH)) {
-                    item {
-                        SettingsGroup {
-                            SettingsRow(
-                                icon = DaybookIcons.Palette,
-                                title = "Appearance",
-                                subtitle = "Theme, colors, and font — just for Beast Mode",
-                                onClick = { subScreen = BeastSettingsSubScreen.APPEARANCE }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = ImageVector.vectorResource(R.drawable.ic_workout),
-                                title = "Workout defaults",
-                                subtitle = "Units, rest timer, default exercise filter, and the Today card",
-                                onClick = { subScreen = BeastSettingsSubScreen.WORKOUT_DEFAULTS }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.Heart,
-                                title = "Health Connect sync",
-                                subtitle = "Connect, check status, and choose what syncs",
-                                onClick = { subScreen = BeastSettingsSubScreen.HEALTH_SYNC }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.ImportExport,
-                                title = "Data source priority",
-                                subtitle = "Pick which app to trust when more than one shares the same kind of data",
-                                onClick = { subScreen = BeastSettingsSubScreen.DATA_SOURCES }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.ImportExport,
-                                title = "Import & backup",
-                                subtitle = "Bring in workouts from Hevy or restore a Beast Mode backup",
-                                onClick = { subScreen = BeastSettingsSubScreen.IMPORT_BACKUP }
-                            )
-                        }
+                SettingsScrollBody(Modifier.weight(1f)) {
+                    SettingsSection("Beast Mode") {
+                        SettingsNavRow(
+                            icon = DaybookIcons.Palette,
+                            title = "Appearance",
+                            subtitle = "Beast Mode's own theme: style, palette and accent",
+                            onClick = onOpenTheme
+                        )
+                        SettingsRowDivider()
+                        SettingsNavRow(
+                            icon = ImageVector.vectorResource(R.drawable.ic_workout),
+                            title = "Workout defaults",
+                            subtitle = "Units, rest timer, default exercise filter, and the Today card",
+                            onClick = { subScreen = BeastSettingsSubScreen.WORKOUT_DEFAULTS }
+                        )
+                        SettingsRowDivider()
+                        SettingsNavRow(
+                            icon = DaybookIcons.WaterDrop,
+                            title = "Hydration",
+                            subtitle = "Daily goal, unit, reminder, and Health Connect",
+                            onClick = { subScreen = BeastSettingsSubScreen.HYDRATION }
+                        )
                     }
-                    item {
-                        Spacer(Modifier.height(Spacing.sectionGap))
-                        SettingsGroup {
-                            SettingsRow(
-                                icon = Icons.AutoMirrored.Filled.ExitToApp,
-                                title = "Leave Beast Mode",
-                                onClick = onLeaveBeastMode,
-                                trailing = {}
-                            )
-                        }
+                    SettingsSection("Health") {
+                        SettingsNavRow(
+                            icon = DaybookIcons.Heart,
+                            title = "Health Connect sync",
+                            subtitle = "Connect, check status, and choose what syncs",
+                            onClick = { subScreen = BeastSettingsSubScreen.HEALTH_SYNC }
+                        )
+                        SettingsRowDivider()
+                        SettingsNavRow(
+                            icon = DaybookIcons.Category,
+                            title = "Data source priority",
+                            subtitle = "Pick which app to trust when more than one shares the same kind of data",
+                            onClick = { subScreen = BeastSettingsSubScreen.DATA_SOURCES }
+                        )
                     }
+                    SettingsSection("Data") {
+                        SettingsNavRow(
+                            icon = DaybookIcons.ImportExport,
+                            title = "Import & backup",
+                            subtitle = "Bring in workouts from Hevy or restore a Beast Mode backup",
+                            onClick = { subScreen = BeastSettingsSubScreen.IMPORT_BACKUP }
+                        )
+                    }
+                    SettingsPrimaryRow(
+                        icon = Icons.AutoMirrored.Filled.ExitToApp,
+                        title = "Leave Beast Mode",
+                        onClick = onLeaveBeastMode
+                    )
+                    SettingsVersionFooter(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
                 }
             }
             BeastSettingsSubScreen.APPEARANCE -> {
+                // Legacy in-page entry; the theme editor is its own route now. Kept so the enum stays total.
                 BackHeader(title = "Appearance", onBack = { subScreen = null })
-                LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = Spacing.screenH)) {
-                    item { SectionHeader("Theme", subtitle = "Beast Mode can look different from the rest of the app.") }
-                    item {
-                        SettingsGroup {
-                            Column(Modifier.padding(Spacing.cardInner)) {
-                                SegmentedControl(
-                                    options = listOf(
-                                        SegmentSpec("APP", "Match app"),
-                                        SegmentSpec("DARK", "Dark"),
-                                        SegmentSpec("LIGHT", "Light"),
-                                        SegmentSpec("SYSTEM", "System")
-                                    ),
-                                    selectedKey = beastTheme.themeMode?.storageKey ?: "APP",
-                                    onSelect = { key ->
-                                        viewModel.setBeastThemeMode(
-                                            key.takeIf { it != "APP" }?.let { ThemeMode.fromKeyOrDefault(it) }
-                                        )
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    item {
-                        Spacer(Modifier.height(Spacing.listGap))
-                        SectionHeader("Dark style", subtitle = "Background palette used when Beast Mode is dark.")
-                        SettingsGroup {
-                            Column(Modifier.padding(Spacing.cardInner)) {
-                                StyleSwatchRow(
-                                    DarkStyle.entries,
-                                    current = beastTheme.darkStyle ?: DarkStyle.fromKeyOrDefault(settings.darkStyle),
-                                    onPick = viewModel::setBeastDarkStyle
-                                )
-                            }
-                        }
-                    }
-                    item {
-                        Spacer(Modifier.height(Spacing.listGap))
-                        SectionHeader("Light style", subtitle = "Background palette used when Beast Mode is light.")
-                        SettingsGroup {
-                            Column(Modifier.padding(Spacing.cardInner)) {
-                                StyleSwatchRow(
-                                    LightStyle.entries,
-                                    current = beastTheme.lightStyle ?: LightStyle.fromKeyOrDefault(settings.lightStyle),
-                                    onPick = viewModel::setBeastLightStyle
-                                )
-                            }
-                        }
-                    }
-                    item {
-                        Spacer(Modifier.height(Spacing.sectionGap))
-                        SectionHeader("Accent & font", subtitle = "The color and typeface Beast Mode uses instead of the app's own.")
-                    }
-                    item {
-                        SettingsGroup {
-                            val isDark = LocalIsDark.current
-                            val current = BeastAccentColor.fromKey(settings.workoutAccentColor)
-                            SettingsRow(
-                                icon = DaybookIcons.Palette,
-                                title = "Beast Mode accent",
-                                subtitle = "Re-tints the mode, its nav bar, and the session ring/glow.",
-                                trailing = {}
-                            )
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth().padding(start = 70.dp, end = 16.dp, bottom = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                BeastAccentColor.entries.forEach { a ->
-                                    Swatch(
-                                        color = a.colorFor(isDark),
-                                        selected = a == current,
-                                        onClick = { viewModel.setWorkoutAccentColor(a.storageKey) },
-                                        contentDescription = a.name.lowercase().replaceFirstChar { it.uppercase() }
-                                    )
-                                }
-                            }
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.MenuBook,
-                                title = "Beast Mode font",
-                                subtitle = fontChoice?.label ?: "Match app font",
-                                onClick = { showFontSheet = true }
-                            )
-                        }
+                SettingsScrollBody(Modifier.weight(1f)) {
+                    SettingsSection("Theme") {
+                        SettingsNavRow(
+                            icon = DaybookIcons.Palette,
+                            title = "Beast Mode theme",
+                            subtitle = "Style, palette and accent",
+                            onClick = onOpenTheme
+                        )
                     }
                 }
             }
             BeastSettingsSubScreen.WORKOUT_DEFAULTS -> {
                 BackHeader(title = "Workout defaults", onBack = { subScreen = null })
-                LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = Spacing.screenH)) {
-                    item { SectionHeader("Workout", subtitle = "These are only starting points — you can always change them per workout.") }
-                    item {
-                        SettingsGroup {
-                            SettingsRow(
-                                icon = ImageVector.vectorResource(R.drawable.ic_workout),
-                                title = "Weight unit",
-                                trailing = {
-                                    SegmentedControl(
-                                        options = listOf(SegmentSpec("KG", "kg"), SegmentSpec("LB", "lb")),
-                                        selectedKey = settings.weightUnit,
-                                        onSelect = viewModel::setWeightUnit,
-                                        modifier = Modifier.width0(120.dp)
-                                    )
-                                }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.Clock,
-                                title = "Default rest timer",
-                                subtitle = "How long the rest timer counts down by default. Change it any time from inside a workout.",
-                                onClick = { showRestSheet = true },
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.Clock,
-                                title = "Rest timer sound",
-                                subtitle = restTimerSoundLabel,
-                                onClick = {
-                                    val current = settings.restTimerSoundUri?.let { android.net.Uri.parse(it) }
-                                        ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
-                                    ringtonePickerLauncher.launch(
-                                        android.content.Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER).apply {
-                                            putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE, android.media.RingtoneManager.TYPE_NOTIFICATION)
-                                            putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TITLE, "Rest timer sound")
-                                            putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
-                                            putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
-                                            putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, current)
-                                        }
-                                    )
-                                }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.Category,
-                                title = "Default exercise group",
-                                subtitle = settings.defaultExerciseGroup
-                                    ?.let { runCatching { MuscleGroup.valueOf(it) }.getOrNull() }
-                                    ?.let { MuscleGroupLabels[it] }
-                                    ?: "All",
-                                onClick = { showGroupSheet = true }
-                            )
-                            if (exercisesNeedingDetailsCount > 0) {
-                                SettingsRowDivider()
-                                SettingsRow(
-                                    icon = DaybookIcons.Category,
-                                    title = "Fix exercise details",
-                                    subtitle = "$exercisesNeedingDetailsCount " +
-                                        (if (exercisesNeedingDetailsCount == 1) "exercise is" else "exercises are") +
-                                        " missing a muscle group or equipment",
-                                    onClick = onFixExerciseDetails
+                SettingsScrollBody(Modifier.weight(1f)) {
+                    SettingsSection("Workout", subtitle = "These are only starting points. You can always change them per workout.") {
+                        SettingsSegmentedRow(
+                            icon = ImageVector.vectorResource(R.drawable.ic_workout),
+                            title = "Weight unit",
+                            options = listOf(SegmentSpec("KG", "kg"), SegmentSpec("LB", "lb")),
+                            selectedKey = settings.weightUnit,
+                            onSelect = viewModel::setWeightUnit
+                        )
+                        SettingsRowDivider()
+                        SettingsDropdownRow(
+                            icon = DaybookIcons.Clock,
+                            title = "Default rest timer",
+                            subtitle = "How long the rest timer counts down by default. Change it any time from inside a workout.",
+                            options = REST_OPTIONS.map { (k, v) -> k.toString() to v },
+                            selectedKey = settings.restTimerDefaultSeconds.toString(),
+                            onSelect = { viewModel.setRestTimerDefaultSeconds(it.toInt()) }
+                        )
+                        SettingsRowDivider()
+                        SettingsNavRow(
+                            icon = DaybookIcons.AlarmClock,
+                            title = "Rest timer sound",
+                            value = restTimerSoundLabel,
+                            onClick = {
+                                val current = settings.restTimerSoundUri?.let { android.net.Uri.parse(it) }
+                                    ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+                                ringtonePickerLauncher.launch(
+                                    android.content.Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                        putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE, android.media.RingtoneManager.TYPE_NOTIFICATION)
+                                        putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TITLE, "Rest timer sound")
+                                        putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                        putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                                        putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, current)
+                                    }
                                 )
-                                if (settings.exerciseDetailsPromptDismissed) {
-                                    SettingsRowDivider()
-                                    SettingsRow(
-                                        icon = DaybookIcons.Category,
-                                        title = "Remind me about missing details",
-                                        subtitle = "Shows a reminder popup on Routines until every exercise has a muscle group and equipment set.",
-                                        trailing = {
-                                            Switch(
-                                                checked = !settings.exerciseDetailsPromptDismissed,
-                                                onCheckedChange = {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    viewModel.setExerciseDetailsPromptDismissed(!it)
-                                                },
-                                                colors = SwitchDefaults.colors(checkedTrackColor = LocalAccent.current)
-                                            )
-                                        }
-                                    )
-                                }
+                            }
+                        )
+                        SettingsRowDivider()
+                        SettingsDropdownRow(
+                            icon = DaybookIcons.Category,
+                            title = "Default exercise group",
+                            options = listOf("ALL" to "All") + MuscleGroup.entries.map { it.name to MuscleGroupLabels[it].orEmpty() },
+                            selectedKey = settings.defaultExerciseGroup?.takeIf { g -> MuscleGroup.entries.any { it.name == g } } ?: "ALL",
+                            onSelect = { key -> viewModel.setDefaultExerciseGroup(key.takeIf { it != "ALL" }) }
+                        )
+                        SettingsRowDivider()
+                        SettingsNavRow(
+                            icon = DaybookIcons.Category,
+                            title = "Library audit",
+                            subtitle = "Audit exercise library with AI: find duplicates and fix properties",
+                            onClick = onOpenLibraryAudit
+                        )
+                        if (exercisesNeedingDetailsCount > 0) {
+                            SettingsRowDivider()
+                            SettingsNavRow(
+                                icon = DaybookIcons.Category,
+                                title = "Fix exercise details",
+                                subtitle = "$exercisesNeedingDetailsCount " +
+                                    (if (exercisesNeedingDetailsCount == 1) "exercise is" else "exercises are") +
+                                    " missing a muscle group or equipment",
+                                onClick = onFixExerciseDetails
+                            )
+                            if (settings.exerciseDetailsPromptDismissed) {
+                                SettingsRowDivider()
+                                SettingsSwitchRow(
+                                    icon = DaybookIcons.Category,
+                                    title = "Remind me about missing details",
+                                    subtitle = "Shows a reminder popup on Routines until every exercise has a muscle group and equipment set.",
+                                    checked = !settings.exerciseDetailsPromptDismissed,
+                                    onCheckedChange = { viewModel.setExerciseDetailsPromptDismissed(!it) }
+                                )
                             }
                         }
                     }
-                    item {
-                        Spacer(Modifier.height(Spacing.sectionGap))
-                        SectionHeader("Today screen", subtitle = "Controls what shows up on your Today screen.")
+                    SettingsSection("Today screen", subtitle = "Controls what shows up on your Today screen.") {
+                        SettingsSwitchRow(
+                            icon = Icons.Filled.DateRange,
+                            title = "Show Beast Mode on Today",
+                            subtitle = "Adds a card to your Today screen showing today's planned or logged workout.",
+                            checked = settings.workoutTodayCardEnabled,
+                            onCheckedChange = viewModel::setShowOnToday
+                        )
                     }
-                    item {
-                        SettingsGroup {
-                            SettingsRow(
-                                icon = Icons.Filled.DateRange,
-                                title = "Show Beast Mode on Today",
-                                subtitle = "Adds a card to your Today screen showing today's planned or logged workout.",
-                                trailing = {
-                                    Switch(
-                                        checked = settings.workoutTodayCardEnabled,
-                                        onCheckedChange = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            viewModel.setShowOnToday(it)
-                                        },
-                                        colors = SwitchDefaults.colors(checkedTrackColor = LocalAccent.current)
-                                    )
-                                }
-                            )
-                        }
-                    }
+                }
+            }
+            BeastSettingsSubScreen.HYDRATION -> {
+                BackHeader(title = "Hydration", onBack = { subScreen = null })
+                SettingsScrollBody(Modifier.weight(1f)) {
+                    // Same composable, ViewModel and HydrationIntakeSync calls as before (plan §7.2.3).
+                    // The Beast landing's hydration card is always visible; the toggle here only
+                    // controls the daily reminder.
+                    com.daybook.app.ui.settings.HydrationSettingsSection(clock24h = settings.clock24h)
                 }
             }
             BeastSettingsSubScreen.HEALTH_SYNC -> {
                 BackHeader(title = "Health Connect sync", onBack = { subScreen = null })
-                LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = Spacing.screenH)) {
-                    item {
-                        SectionHeader(
-                            "Health Connect",
-                            subtitle = "Health Connect is Android's shared health data store — Daybook reads from it, and it never leaves your phone."
+                SettingsScrollBody(Modifier.weight(1f)) {
+                    val missingCount = healthMissingLabels.size
+                    val connected = healthGrantedCount > 0
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    SettingsSection(
+                        "Health Connect",
+                        subtitle = "Health Connect is Android's shared health data store. Daybook reads from it, and it never leaves your phone."
+                    ) {
+                        if (connected) {
+                            SettingsNavRow(
+                                icon = DaybookIcons.Heart,
+                                title = "Connected",
+                                subtitle = if (missingCount > 0) "$missingCount type(s) not shared" else "All 12 types shared",
+                                value = "Manage",
+                                onClick = {
+                                    runCatching {
+                                        ctx.startActivity(
+                                            com.daybook.app.data.health.HealthConnectAvailability.manageDataIntent(ctx)
+                                        )
+                                    }
+                                }
+                            )
+                        } else {
+                            SettingsNavRow(
+                                icon = DaybookIcons.Heart,
+                                title = "Connect Health Connect",
+                                subtitle = "Daybook reads what you share here. It only writes your Hydration habit's water amount back, if you turn that on.",
+                                value = "Connect",
+                                onClick = { healthPermissionLauncher.launch(viewModel.initialHealthPermissionSet()) }
+                            )
+                        }
+                        SettingsRowDivider()
+                        SettingsValueRow(
+                            icon = DaybookIcons.Clock,
+                            title = "Status",
+                            subtitle = healthStatusLine ?: "Not connected yet",
+                            value = ""
+                        )
+                        SettingsRowDivider()
+                        SettingsNavRow(
+                            icon = DaybookIcons.ImportExport,
+                            title = if (healthIsBusy) "Refreshing…" else "Refresh now",
+                            subtitle = "Pulls the latest steps, heart rate, and other data from Health Connect right now, instead of waiting for the next automatic sync.",
+                            onClick = { if (!healthIsBusy) viewModel.refreshHealthNow() }
+                        )
+                        SettingsRowDivider()
+                        SettingsNavRow(
+                            icon = DaybookIcons.Backup,
+                            title = if (healthIsBusy) "Importing…" else "Import my past data",
+                            subtitle = "Brings in up to a year of your past Health Connect history, not just what's synced since you connected.",
+                            onClick = {
+                                if (!healthIsBusy) {
+                                    if (viewModel.historyExtrasAlreadyRequested()) {
+                                        viewModel.importHealthPastData()
+                                    } else {
+                                        healthExtrasLauncher.launch(viewModel.optionalHealthExtras())
+                                    }
+                                }
+                            }
                         )
                     }
-                    item {
-                        val missingCount = healthMissingLabels.size
-                        val connected = healthGrantedCount > 0
-                        SettingsGroup {
-                            SettingsRow(
-                                icon = DaybookIcons.Heart,
-                                title = if (connected) "Connected" else "Connect Health Connect",
-                                subtitle = when {
-                                    !connected -> "Daybook reads what you share here. It only writes your Hydration habit's water amount back, if you turn that on."
-                                    missingCount > 0 -> "$missingCount type(s) not shared"
-                                    else -> "All 12 types shared"
-                                },
-                                trailing = {
-                                    if (connected) {
-                                        val ctx = androidx.compose.ui.platform.LocalContext.current
-                                        com.daybook.app.ui.components.GhostButton(
-                                            text = "Disconnect",
-                                            modifier = Modifier.width0(110.dp),
-                                            onClick = {
-                                                runCatching {
-                                                    ctx.startActivity(
-                                                        com.daybook.app.data.health.HealthConnectAvailability.manageDataIntent(ctx)
-                                                    )
-                                                }
-                                            }
-                                        )
-                                    } else {
-                                        com.daybook.app.ui.components.PrimaryButton(
-                                            text = "Connect",
-                                            onClick = { healthPermissionLauncher.launch(viewModel.initialHealthPermissionSet()) },
-                                            modifier = Modifier.width0(120.dp)
-                                        )
-                                    }
-                                }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.Clock,
-                                title = "Status",
-                                subtitle = healthStatusLine ?: "Not connected yet",
-                                trailing = {}
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.ImportExport,
-                                title = if (healthIsBusy) "Refreshing…" else "Refresh now",
-                                subtitle = "Pulls the latest steps, heart rate, and other data from Health Connect right now, instead of waiting for the next automatic sync.",
-                                onClick = { if (!healthIsBusy) viewModel.refreshHealthNow() }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.ImportExport,
-                                title = if (healthIsBusy) "Importing…" else "Import my past data",
-                                subtitle = "Brings in up to a year of your past Health Connect history, not just what's synced since you connected.",
-                                onClick = {
-                                    if (!healthIsBusy) {
-                                        if (viewModel.historyExtrasAlreadyRequested()) {
-                                            viewModel.importHealthPastData()
-                                        } else {
-                                            healthExtrasLauncher.launch(viewModel.optionalHealthExtras())
-                                        }
-                                    }
-                                }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.Category,
-                                title = "Which data is shared",
-                                subtitle = "See which of the 12 health data types Daybook can read, and open Health Connect to change what's shared.",
-                                onClick = { showWhichDataSheet = true }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.Bedtime,
-                                title = "Count sleep hours on",
-                                subtitle = sleepCountDay.label,
-                                onClick = { showSleepCountSheet = true }
-                            )
-                        }
-                        if (healthActionResult != null) {
-                            Box(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(top = 6.dp)) {
-                                androidx.compose.material3.Text(
-                                    healthActionResult!!,
-                                    style = com.daybook.app.ui.theme.DaybookText.Caption,
-                                    color = if (healthActionIsFailure) com.daybook.app.ui.theme.DaybookColors.Danger
-                                    else com.daybook.app.ui.theme.DaybookColors.Success
-                                )
-                            }
-                        }
+                    if (healthActionResult != null) {
+                        SettingsNote(
+                            healthActionResult!!,
+                            color = if (healthActionIsFailure) com.daybook.app.ui.theme.DaybookColors.Danger
+                            else com.daybook.app.ui.theme.DaybookColors.Success,
+                            modifier = Modifier.padding(bottom = Spacing.lg)
+                        )
+                    }
+                    SettingsSection("What syncs") {
+                        SettingsNavRow(
+                            icon = DaybookIcons.Category,
+                            title = "Which data is shared",
+                            subtitle = "See which of the 12 health data types Daybook can read, and open Health Connect to change what's shared.",
+                            onClick = { showWhichDataSheet = true }
+                        )
+                        SettingsRowDivider()
+                        SettingsDropdownRow(
+                            icon = DaybookIcons.Bedtime,
+                            title = "Count sleep hours on",
+                            options = com.daybook.app.data.health.SleepCountDay.entries.map { it.storageKey to it.label },
+                            selectedKey = sleepCountDay.storageKey,
+                            onSelect = { viewModel.setSleepCountDay(com.daybook.app.data.health.SleepCountDay.fromKey(it)) }
+                        )
                     }
                 }
             }
             BeastSettingsSubScreen.DATA_SOURCES -> {
                 BackHeader(title = "Data source priority", onBack = { subScreen = null })
-                LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = Spacing.screenH)) {
-                    item {
-                        SectionHeader(
-                            "Data source priority",
-                            subtitle = "When more than one app writes the same kind of data to Health Connect, " +
-                                "Daybook uses just one of them instead of adding them together."
-                        )
+                SettingsScrollBody(Modifier.weight(1f)) {
+                    SettingsSection(
+                        "Data source priority",
+                        subtitle = "When more than one app writes the same kind of data to Health Connect, " +
+                            "Daybook uses just one of them instead of adding them together."
+                    ) {
+                        SettingsNavRow(DaybookIcons.DirectionsRun, "Steps", { showHealthSourceStepsSheet = true }, subtitle = rankedSubtitle(settings.healthSourceStepsRanked))
+                        SettingsRowDivider()
+                        SettingsNavRow(DaybookIcons.DirectionsRun, "Distance", { showHealthSourceDistanceSheet = true }, subtitle = rankedSubtitle(settings.healthSourceDistanceRanked))
+                        SettingsRowDivider()
+                        SettingsNavRow(DaybookIcons.Flame, "Calories", { showHealthSourceCaloriesSheet = true }, subtitle = rankedSubtitle(settings.healthSourceCaloriesRanked))
+                        SettingsRowDivider()
+                        SettingsNavRow(DaybookIcons.Heart, "Heart rate", { showHealthSourceHeartRateSheet = true }, subtitle = rankedSubtitle(settings.healthSourceHeartRateRanked))
+                        SettingsRowDivider()
+                        SettingsNavRow(DaybookIcons.Heart, "SpO2", { showHealthSourceSpo2Sheet = true }, subtitle = rankedSubtitle(settings.healthSourceSpo2Ranked))
+                        SettingsRowDivider()
+                        SettingsNavRow(DaybookIcons.WaterDrop, "Hydration", { showHealthSourceHydrationSheet = true }, subtitle = rankedSubtitle(settings.healthSourceHydrationRanked))
+                        SettingsRowDivider()
+                        SettingsNavRow(DaybookIcons.BarChart, "Weight", { showHealthSourceWeightSheet = true }, subtitle = rankedSubtitle(settings.healthSourceWeightRanked))
+                        SettingsRowDivider()
+                        SettingsNavRow(DaybookIcons.Restaurant, "Nutrition", { showHealthSourceNutritionSheet = true }, subtitle = rankedSubtitle(settings.healthSourceNutritionRanked))
                     }
-                    item {
-                        SettingsGroup {
-                            SettingsRow(
-                                icon = DaybookIcons.Heart,
-                                title = "Steps",
-                                subtitle = rankedSubtitle(settings.healthSourceStepsRanked),
-                                onClick = { showHealthSourceStepsSheet = true }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.Heart,
-                                title = "Distance",
-                                subtitle = rankedSubtitle(settings.healthSourceDistanceRanked),
-                                onClick = { showHealthSourceDistanceSheet = true }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.Heart,
-                                title = "Calories",
-                                subtitle = rankedSubtitle(settings.healthSourceCaloriesRanked),
-                                onClick = { showHealthSourceCaloriesSheet = true }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.Heart,
-                                title = "Heart rate",
-                                subtitle = rankedSubtitle(settings.healthSourceHeartRateRanked),
-                                onClick = { showHealthSourceHeartRateSheet = true }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.Heart,
-                                title = "SpO2",
-                                subtitle = rankedSubtitle(settings.healthSourceSpo2Ranked),
-                                onClick = { showHealthSourceSpo2Sheet = true }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.Heart,
-                                title = "Hydration",
-                                subtitle = rankedSubtitle(settings.healthSourceHydrationRanked),
-                                onClick = { showHealthSourceHydrationSheet = true }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.Heart,
-                                title = "Weight",
-                                subtitle = rankedSubtitle(settings.healthSourceWeightRanked),
-                                onClick = { showHealthSourceWeightSheet = true }
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.Heart,
-                                title = "Nutrition",
-                                subtitle = rankedSubtitle(settings.healthSourceNutritionRanked),
-                                onClick = { showHealthSourceNutritionSheet = true }
-                            )
-                        }
-                        if (healthActionResult != null) {
-                            Box(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(top = 6.dp)) {
-                                androidx.compose.material3.Text(
-                                    healthActionResult!!,
-                                    style = com.daybook.app.ui.theme.DaybookText.Caption,
-                                    color = if (healthActionIsFailure) com.daybook.app.ui.theme.DaybookColors.Danger
-                                    else com.daybook.app.ui.theme.DaybookColors.Success
-                                )
-                            }
-                        }
+                    if (healthActionResult != null) {
+                        SettingsNote(
+                            healthActionResult!!,
+                            color = if (healthActionIsFailure) com.daybook.app.ui.theme.DaybookColors.Danger
+                            else com.daybook.app.ui.theme.DaybookColors.Success
+                        )
                     }
                 }
             }
             BeastSettingsSubScreen.IMPORT_BACKUP -> {
                 BackHeader(title = "Import & backup", onBack = { subScreen = null })
-                LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = Spacing.screenH)) {
-                    item { SectionHeader("Import & backup") }
-                    item {
-                        SettingsGroup {
-                            SettingsRow(
-                                icon = DaybookIcons.ImportExport,
-                                title = "Import from Hevy",
-                                subtitle = "Bring your workout history over from a Hevy CSV export",
-                                onClick = onImportFromHevy
-                            )
-                            SettingsRowDivider()
-                            SettingsRow(
-                                icon = DaybookIcons.ImportExport,
-                                title = if (isImportingBeast) "Importing…" else "Import Beast Mode backup",
-                                subtitle = "Restore gym history, routines and health data from a Beast Mode JSON file",
-                                onClick = { if (!isImportingBeast) confirmBeastImport = true }
-                            )
-                        }
-                        if (beastImportResult != null) {
-                            Box(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(top = 6.dp)) {
-                                val msg = beastImportResult!!
-                                val ok = msg.startsWith("Import successful")
-                                androidx.compose.material3.Text(
-                                    msg,
-                                    style = com.daybook.app.ui.theme.DaybookText.Caption,
-                                    color = if (ok) com.daybook.app.ui.theme.DaybookColors.Success else com.daybook.app.ui.theme.DaybookColors.Danger
-                                )
-                            }
-                        }
+                SettingsScrollBody(Modifier.weight(1f)) {
+                    SettingsSection("Import & backup") {
+                        SettingsNavRow(
+                            icon = DaybookIcons.ImportExport,
+                            title = "Import from Hevy",
+                            subtitle = "Bring your workout history over from a Hevy CSV export",
+                            onClick = onImportFromHevy
+                        )
+                        SettingsRowDivider()
+                        SettingsNavRow(
+                            icon = DaybookIcons.Backup,
+                            title = if (isImportingBeast) "Importing…" else "Import Beast Mode backup",
+                            subtitle = "Restore gym history, routines and health data from a Beast Mode JSON file",
+                            onClick = { if (!isImportingBeast) confirmBeastImport = true }
+                        )
+                    }
+                    if (beastImportResult != null) {
+                        val msg = beastImportResult!!
+                        val ok = msg.startsWith("Import successful")
+                        SettingsNote(
+                            msg,
+                            color = if (ok) com.daybook.app.ui.theme.DaybookColors.Success else com.daybook.app.ui.theme.DaybookColors.Danger
+                        )
                     }
                 }
             }
@@ -708,41 +573,6 @@ fun WorkoutSettingsScreen(
             )
         )
     }
-
-    SortSheet(
-        visible = showSleepCountSheet,
-        onDismiss = { showSleepCountSheet = false },
-        title = "Count sleep hours on",
-        sortOptions = com.daybook.app.data.health.SleepCountDay.entries.map { SortOption(it.storageKey, it.label) },
-        selectedSortKey = sleepCountDay.storageKey,
-        onSelectSort = { viewModel.setSleepCountDay(com.daybook.app.data.health.SleepCountDay.fromKey(it)) },
-        dismissOnSelect = true,
-        neutralHeader = true
-    )
-
-    SortSheet(
-        visible = showRestSheet,
-        onDismiss = { showRestSheet = false },
-        title = "Default rest timer",
-        sortOptions = REST_OPTIONS.map { (k, v) -> SortOption(k.toString(), v) },
-        selectedSortKey = settings.restTimerDefaultSeconds.toString(),
-        onSelectSort = { viewModel.setRestTimerDefaultSeconds(it.toInt()) },
-        dismissOnSelect = true,
-        neutralHeader = true
-    )
-
-    // Feature addition (post-A6) — the Add-Exercise picker's default active filter chip.
-    // "ALL" is a sentinel sort-sheet key (not a real MuscleGroup) mapped to `null` on write.
-    SortSheet(
-        visible = showGroupSheet,
-        onDismiss = { showGroupSheet = false },
-        title = "Default exercise group",
-        sortOptions = listOf(SortOption("ALL", "All")) + MuscleGroup.entries.map { SortOption(it.name, MuscleGroupLabels[it].orEmpty()) },
-        selectedSortKey = settings.defaultExerciseGroup ?: "ALL",
-        onSelectSort = { key -> viewModel.setDefaultExerciseGroup(key.takeIf { it != "ALL" }) },
-        dismissOnSelect = true,
-        neutralHeader = true
-    )
 
     // User request — Beast Mode's own font choice. "APP" is a sentinel sort-sheet key (not a
     // real FontChoice) mapped to `null` on write, meaning "match the app's own font choice".

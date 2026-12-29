@@ -108,6 +108,8 @@ class NotificationUtils @Inject constructor(
         /** Set on the content-intent so MainActivity can open the tapped reminder's detail screen. */
         const val EXTRA_OPEN_OCCURRENCE_ID = "open_occurrence_id"
         const val EXTRA_OPEN_IS_HABIT = "open_is_habit"
+        /** Plan §7.2.4 — a tapped HYDRATION reminder opens Beast Mode with the log dialog instead of Respond. */
+        const val EXTRA_OPEN_HYDRATION = "open_hydration"
 
         private const val TEST_NOTIFICATION_ID = 424242
 
@@ -193,19 +195,41 @@ class NotificationUtils @Inject constructor(
      *   "send test notification" button used to silently no-op on a blocked channel/permission,
      *   with only a bare `Log.w` nobody but a developer would ever see).
      */
-    fun postTestNotification(): String? {
+    fun postTestNotification(): String? = postSampleNotification(NotificationKind.TEST)
+
+    /**
+     * Debug: posts one sample of [kind] (own id, so a "send one of each" run stacks them in the
+     * shade) so the per-kind icon and accent can be eyeballed. Returns null on success.
+     */
+    fun postSampleNotification(kind: NotificationKind): String? {
         val blocked = notificationBlockReason()
         if (blocked != null) return blocked
-        val n = NotificationCompat.Builder(context, CHANNEL_FOOD_MED)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Daybook test")
-            .setContentText("If you can see this, notifications work.")
+        val channel = when (kind) {
+            NotificationKind.HABIT, NotificationKind.HABIT_BATCH, NotificationKind.HABIT_JOURNAL -> CHANNEL_HABITS
+            NotificationKind.REST_TIMER, NotificationKind.WORKOUT -> CHANNEL_WORKOUT_REST
+            else -> CHANNEL_FOOD_MED
+        }
+        val (title, text) = when (kind) {
+            NotificationKind.TEST -> "Daybook test" to "If you can see this, notifications work."
+            else -> "Sample: ${kind.name.lowercase().replace('_', ' ')}" to "Icon preview for this notification kind."
+        }
+        val n = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(NotificationIcons.icon(kind))
+            .setColor(NotificationIcons.color(kind))
+            .setContentTitle(title)
+            .setContentText(text)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setContentIntent(contentIntent())
             .setAutoCancel(true)
             .build()
-        return if (notify(TEST_NOTIFICATION_ID, n)) null else "Couldn't post the test notification"
+        return if (notify(TEST_NOTIFICATION_ID + kind.ordinal, n)) null else "Couldn't post the test notification"
+    }
+
+    /** Debug: one sample of every [NotificationKind], so the shade shows the whole icon family. */
+    fun postAllSampleNotifications(): String? {
+        for (k in NotificationKind.values()) postSampleNotification(k)?.let { return it }
+        return null
     }
 
     fun canScheduleExactAlarms(): Boolean =
@@ -319,7 +343,8 @@ class NotificationUtils @Inject constructor(
      */
     fun showRestDoneNotification(toneUri: String? = null) {
         val n = NotificationCompat.Builder(context, CHANNEL_WORKOUT_REST)
-            .setSmallIcon(R.drawable.ic_notification)
+            .setSmallIcon(NotificationIcons.icon(NotificationKind.REST_TIMER))
+            .setColor(NotificationIcons.color(NotificationKind.REST_TIMER))
             .setContentTitle("Rest over")
             .setContentText("Time for your next set.")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -399,7 +424,8 @@ class NotificationUtils @Inject constructor(
     fun showBatchHabitNotification(count: Int, titles: List<String>) {
         val body = titles.take(4).joinToString(", ") + if (titles.size > 4) " +${titles.size - 4} more" else ""
         val n = NotificationCompat.Builder(context, CHANNEL_HABITS)
-            .setSmallIcon(R.drawable.ic_notif_habit)
+            .setSmallIcon(NotificationIcons.icon(NotificationKind.HABIT_BATCH))
+            .setColor(NotificationIcons.color(NotificationKind.HABIT_BATCH))
             .setContentTitle("Fill today's habits")
             .setContentText(if (count == 1) "1 habit left · $body" else "$count habits left · $body")
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -409,7 +435,7 @@ class NotificationUtils @Inject constructor(
             .setAutoCancel(true)
             .addAction(R.drawable.ic_snooze, "Snooze", batchActionIntent(NotificationActionReceiver.ACTION_BATCH_SNOOZE))
             .addAction(R.drawable.ic_complete, "Done", batchActionIntent(NotificationActionReceiver.ACTION_BATCH_DONE))
-            .hideNamesOnLockScreen(CHANNEL_HABITS, R.drawable.ic_notif_habit)
+            .hideNamesOnLockScreen(CHANNEL_HABITS, NotificationIcons.icon(NotificationKind.GENERAL))
             .build()
         notify(BATCH_NOTIFICATION_ID, n)
     }
@@ -430,22 +456,6 @@ class NotificationUtils @Inject constructor(
     // ---------------------------------------------------------------------
 
     /**
-     * v0.5.1 §F: status-bar small icon by category.
-     *
-     * The three `ic_notif_*` drawables currently ship as placeholder copies of `ic_notification`;
-     * the UI agent replaces their path data (§F-drawables) without renaming them. `ic_notification`
-     * stays the fallback and is still used directly by the two category-less posts,
-     * [postTestNotification] and [postReplyAck].
-     */
-    private fun smallIconFor(type: TaskType?): Int = when (type) {
-        TaskType.MED -> R.drawable.ic_notif_med
-        // Hydration-as-Intake (2026-09-20) — no dedicated drawable; groups with the other
-        // non-MED intake types, same as FOOD/CUSTOM/JOURNAL.
-        TaskType.FOOD, TaskType.CUSTOM, TaskType.JOURNAL, TaskType.HYDRATION -> R.drawable.ic_notif_food
-        null -> R.drawable.ic_notification
-    }
-
-    /**
      * F-027 / MA-ma-2: when "Hide names on lock screen" is on (default), the lock-screen version
      * is a generic "Daybook / Reminder" card. Per-notification only: existing channels' lock-screen
      * visibility cannot be changed after creation, and this adds no new channels.
@@ -463,7 +473,8 @@ class NotificationUtils @Inject constructor(
     /** @return whether the notification was actually posted (Phase 7, N-2) — see [notify]. */
     fun showHabitNotification(occurrence: HabitOccurrence, habitTitle: String, promptMessage: String? = null): Boolean {
         val n = NotificationCompat.Builder(context, CHANNEL_HABITS)
-            .setSmallIcon(R.drawable.ic_notif_habit)
+            .setSmallIcon(NotificationIcons.icon(NotificationKind.HABIT))
+            .setColor(NotificationIcons.color(NotificationKind.HABIT))
             .setContentTitle(habitTitle)
             // Customization round (rec 8): per-habit text; the batch check-in notification keeps its
             // combined copy (per-habit text on one combined notification isn't meaningful).
@@ -483,7 +494,7 @@ class NotificationUtils @Inject constructor(
                 actionIntent(occurrence.id, occurrence.notificationId, NotificationActionReceiver.ACTION_SNOOZE, isHabit = true))
             .addAction(R.drawable.ic_complete, "Complete",
                 actionIntent(occurrence.id, occurrence.notificationId, NotificationActionReceiver.ACTION_COMPLETE, isHabit = true))
-            .hideNamesOnLockScreen(CHANNEL_HABITS, R.drawable.ic_notif_habit)
+            .hideNamesOnLockScreen(CHANNEL_HABITS, NotificationIcons.icon(NotificationKind.GENERAL))
             .build()
         return notify(occurrence.notificationId, n)
     }
@@ -500,7 +511,8 @@ class NotificationUtils @Inject constructor(
     fun showHabitJournalNotification(occurrence: HabitOccurrence, habitTitle: String): Boolean {
         val body = "Tap to write today's entry"
         val n = NotificationCompat.Builder(context, CHANNEL_HABITS)
-            .setSmallIcon(R.drawable.ic_notif_habit)
+            .setSmallIcon(NotificationIcons.icon(NotificationKind.HABIT_JOURNAL))
+            .setColor(NotificationIcons.color(NotificationKind.HABIT_JOURNAL))
             .setContentTitle(habitTitle)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -513,7 +525,7 @@ class NotificationUtils @Inject constructor(
                 actionIntent(occurrence.id, occurrence.notificationId, NotificationActionReceiver.ACTION_SKIP, isHabit = true))
             .addAction(R.drawable.ic_snooze, "Snooze",
                 actionIntent(occurrence.id, occurrence.notificationId, NotificationActionReceiver.ACTION_SNOOZE, isHabit = true))
-            .hideNamesOnLockScreen(CHANNEL_HABITS, R.drawable.ic_notif_habit)
+            .hideNamesOnLockScreen(CHANNEL_HABITS, NotificationIcons.icon(NotificationKind.GENERAL))
             .build()
         return notify(occurrence.notificationId, n)
     }
@@ -545,13 +557,14 @@ class NotificationUtils @Inject constructor(
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_FOOD_MED)
-            .setSmallIcon(smallIconFor(type))
+            .setSmallIcon(NotificationIcons.icon(NotificationIcons.kindFor(type)))
+            .setColor(NotificationIcons.color(NotificationIcons.kindFor(type)))
             .setContentTitle(taskLabel)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setContentIntent(contentIntent(occurrence.id, occurrence.notificationId, isHabit = false))
+            .setContentIntent(contentIntent(occurrence.id, occurrence.notificationId, isHabit = false, isHydration = isHydration))
             .setAutoCancel(true)
             // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 7 (N-1) — see showHabitNotification's identical
             // comment; same refire-re-posts-under-the-same-id reasoning applies here.
@@ -571,7 +584,7 @@ class NotificationUtils @Inject constructor(
             ).addRemoteInput(replyInput).setAllowGeneratedReplies(false).build()
             builder.addAction(replyAction)
         }
-        builder.hideNamesOnLockScreen(CHANNEL_FOOD_MED, smallIconFor(type))
+        builder.hideNamesOnLockScreen(CHANNEL_FOOD_MED, NotificationIcons.icon(NotificationKind.GENERAL))
         return notify(occurrence.notificationId, builder.build())
     }
 
@@ -612,7 +625,8 @@ class NotificationUtils @Inject constructor(
     private fun contentIntent(
         occurrenceId: String? = null,
         notificationId: Int = 0,
-        isHabit: Boolean = false
+        isHabit: Boolean = false,
+        isHydration: Boolean = false
     ): PendingIntent {
         val intent = Intent().apply {
             setClassName(context, "com.daybook.app.ui.MainActivity")
@@ -622,6 +636,7 @@ class NotificationUtils @Inject constructor(
             if (occurrenceId != null) {
                 putExtra(EXTRA_OPEN_OCCURRENCE_ID, occurrenceId)
                 putExtra(EXTRA_OPEN_IS_HABIT, isHabit)
+                if (isHydration) putExtra(EXTRA_OPEN_HYDRATION, true)
             }
         }
         return PendingIntent.getActivity(
@@ -651,14 +666,15 @@ class NotificationUtils @Inject constructor(
      */
     fun postReplyAck(notificationId: Int, title: String, replyText: String) {
         val n = NotificationCompat.Builder(context, CHANNEL_FOOD_MED)
-            .setSmallIcon(R.drawable.ic_notification)
+            .setSmallIcon(NotificationIcons.icon(NotificationKind.REPLY_ACK))
+            .setColor(NotificationIcons.color(NotificationKind.REPLY_ACK))
             .setContentTitle(title.ifBlank { "Daybook" })
             .setContentText(if (replyText.isBlank()) "Logged ✓" else "Logged: $replyText")
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setTimeoutAfter(3_000)
-            .hideNamesOnLockScreen(CHANNEL_FOOD_MED, R.drawable.ic_notification)
+            .hideNamesOnLockScreen(CHANNEL_FOOD_MED, NotificationIcons.icon(NotificationKind.GENERAL))
             .build()
         notify(notificationId, n)
     }
@@ -671,14 +687,15 @@ class NotificationUtils @Inject constructor(
     fun postReplyFailed(occurrenceId: String, notificationId: Int, title: String, reason: String?) {
         val body = "Couldn't save${reason?.let { ": $it" } ?: ""} — tap to retry"
         val n = NotificationCompat.Builder(context, CHANNEL_FOOD_MED)
-            .setSmallIcon(R.drawable.ic_notification)
+            .setSmallIcon(NotificationIcons.icon(NotificationKind.REPLY_FAILED))
+            .setColor(NotificationIcons.color(NotificationKind.REPLY_FAILED))
             .setContentTitle(title.ifBlank { "Daybook" })
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(contentIntent(occurrenceId, notificationId, isHabit = false))
             .setAutoCancel(true)
-            .hideNamesOnLockScreen(CHANNEL_FOOD_MED, R.drawable.ic_notification)
+            .hideNamesOnLockScreen(CHANNEL_FOOD_MED, NotificationIcons.icon(NotificationKind.GENERAL))
             .build()
         notify(notificationId, n)
     }
@@ -691,14 +708,15 @@ class NotificationUtils @Inject constructor(
     fun postAlreadyLoggedNotice(occurrenceId: String, notificationId: Int, title: String) {
         val body = "Already logged — open the app to edit"
         val n = NotificationCompat.Builder(context, CHANNEL_FOOD_MED)
-            .setSmallIcon(R.drawable.ic_notification)
+            .setSmallIcon(NotificationIcons.icon(NotificationKind.ALREADY_LOGGED))
+            .setColor(NotificationIcons.color(NotificationKind.ALREADY_LOGGED))
             .setContentTitle(title.ifBlank { "Daybook" })
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(contentIntent(occurrenceId, notificationId, isHabit = false))
             .setAutoCancel(true)
             .setTimeoutAfter(5_000)
-            .hideNamesOnLockScreen(CHANNEL_FOOD_MED, R.drawable.ic_notification)
+            .hideNamesOnLockScreen(CHANNEL_FOOD_MED, NotificationIcons.icon(NotificationKind.GENERAL))
             .build()
         notify(notificationId, n)
     }

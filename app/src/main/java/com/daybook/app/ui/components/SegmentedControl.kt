@@ -1,5 +1,8 @@
 package com.daybook.app.ui.components
 
+import com.daybook.app.ui.theme.neonTube
+import com.daybook.app.ui.theme.Style
+import com.daybook.app.ui.theme.T
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
@@ -21,6 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -63,16 +68,17 @@ fun SegmentedControl(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalAccent.current
+    // ink pill (text colour with the page colour on it) in most categories, accent in Soft, lit outline in Neon / Terminal
+    val segInk = T.style != Style.Soft && T.style != Style.Neon && T.style != Style.Terminal
     val selectedIndex = options.indexOfFirst { it.key == selectedKey }.coerceAtLeast(0)
     val count = options.size.coerceAtLeast(1)
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 40.dp)
+            .heightIn(min = 48.dp)
             .clip(AppShapes.segmented)
-            .background(DaybookColors.SurfaceElevated)
-            .border(1.dp, DaybookColors.Border, AppShapes.segmented)
+            .background(T.surface2)
+            .border(1.dp, T.divider, AppShapes.segmented)
             .padding(4.dp)
     ) {
         val segWidth = maxWidth / count
@@ -93,20 +99,34 @@ fun SegmentedControl(
                     .width(segWidth)
                     .fillMaxHeight()
                     .clip(AppShapes.segmented)
-                    .background(accent)
+                    .background(if (segInk) T.selectedBg else if (T.style == Style.Soft) T.accent else T.surface1)
+                    .then(if (T.style == Style.Neon) Modifier.border(1.dp, neonTube(0.9f), AppShapes.segmented) else if (T.style == Style.Terminal) Modifier.border(1.dp, T.accent, AppShapes.segmented) else Modifier)
             )
         }
 
         Row(Modifier.fillMaxWidth()) {
             options.forEach { spec ->
                 val selected = spec.key == selectedKey
-                val contentColor = if (selected) DaybookColors.OnAccent else DaybookColors.TextPrimary
+                val segInteraction = remember { MutableInteractionSource() }
+                val contentColor = when {
+                    !selected -> T.textPrimary
+                    segInk -> T.selectedFg
+                    T.style == Style.Soft -> T.onAccent
+                    else -> T.accentText
+                }
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 36.dp)
+                        .heightIn(min = 40.dp)
                         .clip(AppShapes.segmented)
-                        .clickableImpl(remember { MutableInteractionSource() }) { onSelect(spec.key) },
+                        .focusRing(segInteraction, AppShapes.segmented)
+                        .selectable(
+                            selected = selected,
+                            interactionSource = segInteraction,
+                            indication = null,
+                            role = Role.RadioButton,
+                            onClick = { onSelect(spec.key) }
+                        ),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {

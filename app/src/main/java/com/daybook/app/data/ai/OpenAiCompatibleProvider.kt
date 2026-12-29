@@ -212,6 +212,23 @@ class OpenAiCompatibleProvider(
  *  status code or response body surfaced to the UI. */
 internal fun friendlyHttpError(providerLabel: String, code: Int, rawBody: String): String {
     android.util.Log.e("AiProvider", "$providerLabel HTTP $code, bodyLength=${rawBody.length}")
+    val detail = providerErrorMessage(rawBody)
+    return when {
+        code == 400 && detail?.contains("api key", ignoreCase = true) == true -> "That key was rejected by $providerLabel (invalid API key)."
+        code == 400 && detail?.contains("model", ignoreCase = true) == true -> "$providerLabel didn't recognise that model name. ${detail.take(140)}"
+        code == 400 && detail != null -> "$providerLabel rejected the request: ${detail.take(160)}"
+        else -> friendlyByCode(providerLabel, code)
+    }
+}
+
+/** Best-effort `error.message` from a provider's JSON error body (never contains the key). */
+internal fun providerErrorMessage(rawBody: String): String? = runCatching {
+    val o = kotlinx.serialization.json.Json.parseToJsonElement(rawBody) as? kotlinx.serialization.json.JsonObject
+    val err = o?.get("error") as? kotlinx.serialization.json.JsonObject
+    (err?.get("message") as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim()?.takeIf { it.isNotEmpty() }
+}.getOrNull()
+
+private fun friendlyByCode(providerLabel: String, code: Int): String {
     return when (code) {
         401, 403 -> "That key was rejected by $providerLabel."
         404 -> "$providerLabel didn't recognise that model name."

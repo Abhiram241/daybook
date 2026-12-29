@@ -1,5 +1,6 @@
 package com.daybook.app.ui.foodmed
 
+import com.daybook.app.ui.theme.themedScreenBg
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,7 +57,7 @@ fun EditFoodMedScreen(
 
     // v0.5.3 Phase 4 (§4.9 / backlog #7) — header + spinner while the VM hydrates.
     if (!initialized) {
-        Column(Modifier.fillMaxSize().background(DaybookColors.Bg)) {
+        Column(Modifier.fillMaxSize().themedScreenBg()) {
             BackHeader(title = "Edit reminder", onBack = onNavigateBack)
             FormLoadingState(Modifier.weight(1f))
         }

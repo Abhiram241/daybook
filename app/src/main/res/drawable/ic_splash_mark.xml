@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Vector brand mark (crisp at any size; the launcher foreground is a 432px raster that blurs when
+     the system scales it to the 288dp Android 12+ splash canvas). All geometry sits inside the
+     central 66dp safe zone of the 108dp adaptive canvas so the circular splash mask never crops it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:strokeColor="#5A4F45" android:strokeWidth="7" android:strokeLineCap="round"
+        android:pathData="M48.5,33.5 Q34,45 36.5,60.5" />
+    <path android:strokeColor="#FF6B2B" android:strokeWidth="7" android:strokeLineCap="round"
+        android:pathData="M57,33 Q74,40 75,59" />
+    <path android:strokeColor="#FBBF24" android:strokeWidth="7" android:strokeLineCap="round"
+        android:pathData="M40,69 Q53,80 71,67" />
+    <path android:strokeColor="#F3EFE9" android:strokeWidth="6.5" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M46,55 L51,60 L63,47.5" />
+    <path android:fillColor="#FBBF24"
+        android:pathData="M76,25 Q76.8,28.7 80.5,29.5 Q76.8,30.3 76,34 Q75.2,30.3 71.5,29.5 Q75.2,28.7 76,25Z" />
+</vector>

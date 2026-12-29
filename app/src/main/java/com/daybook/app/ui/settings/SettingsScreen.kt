@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -113,6 +114,8 @@ fun SettingsScreen(
     // no toggle: the accessibility floor for anyone who never sees or cannot perform the
     // long-press gesture (§3.6.4).
     onOpenWorkout: () -> Unit = {},
+    // Plan §9.2 — "Beast Mode settings" row (opens WorkoutRoutes.SETTINGS).
+    onOpenBeastSettings: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
     accountViewModel: com.daybook.app.ui.account.AccountViewModel = hiltViewModel(),
     lockViewModel: com.daybook.app.ui.lock.LockViewModel = hiltViewModel()
@@ -120,7 +123,6 @@ fun SettingsScreen(
     val accountSubtitle by accountViewModel.accountSubtitle.collectAsStateWithLifecycle()
     val appLockEnabled by lockViewModel.isEnabled.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val fontChoice by viewModel.fontChoice.collectAsStateWithLifecycle()
     val nameDraft by viewModel.nameDraft.collectAsStateWithLifecycle()
     val profilePhotoPath by viewModel.profilePhotoPath.collectAsStateWithLifecycle()
     val photoError by viewModel.photoError.collectAsStateWithLifecycle()
@@ -150,8 +152,6 @@ fun SettingsScreen(
         if (viewModel.notificationBlockReason() == null) "All set" else "Action needed"
     }
 
-    val accentName = (settings?.accentColor ?: AccentColor.DEFAULT).name
-        .lowercase().replaceFirstChar { it.uppercase() }
 
     // F-040: leaving the screen (back, hub navigation) must not drop an uncommitted name edit.
     DisposableEffect(Unit) { onDispose { viewModel.commitName() } }
@@ -188,205 +188,128 @@ fun SettingsScreen(
         )
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(DaybookColors.Bg)
-    ) {
-        // v0.5.3 Phase 4 (§4.1) — pinned back header; the BigHeadline("Settings") list item is gone.
+    val themeId by viewModel.themeId.collectAsStateWithLifecycle()
+    var query by remember { mutableStateOf("") }
+    val appearanceSubtitle = appearanceSummary(themeId, "", "")
+    val entries = remember(appearanceSubtitle, notifSubtitle, accountSubtitle, appLockEnabled) {
+        settingsEntries(
+            appearanceSubtitle = appearanceSubtitle,
+            notificationsSubtitle = notifSubtitle,
+            accountSubtitle = accountSubtitle,
+            lockSubtitle = if (appLockEnabled) "On" else "Off"
+        )
+    }
+    val visibleGroups = remember(entries, query) { groupBySection(filterSettingsEntries(entries, query)) }
+    @Composable fun iconFor(id: String): ImageVector = when (id) {
+        SettingsIds.APPEARANCE -> DaybookIcons.Palette
+        SettingsIds.TODAY -> MI.Filled.DateRange
+        SettingsIds.NOTIFICATIONS -> MI.Filled.Notifications
+        SettingsIds.OPEN_BEAST, SettingsIds.BEAST_SETTINGS -> ImageVector.vectorResource(R.drawable.ic_workout)
+        SettingsIds.DATA -> DaybookIcons.ImportExport
+        SettingsIds.AI_PROVIDERS, SettingsIds.DAILY_REPORT_AI -> DaybookIcons.Bolt
+        SettingsIds.ACCOUNT -> MI.Filled.Person
+        SettingsIds.LOCK -> DaybookIcons.Lock
+        SettingsIds.SIGN_OUT -> MI.AutoMirrored.Filled.ExitToApp
+        else -> MI.Filled.Info
+    }
+    fun actionFor(id: String): () -> Unit = when (id) {
+        SettingsIds.APPEARANCE -> onOpenAppearance
+        SettingsIds.TODAY -> onOpenTodayCalendar
+        SettingsIds.NOTIFICATIONS -> onOpenNotifications
+        SettingsIds.OPEN_BEAST -> onOpenWorkout
+        SettingsIds.BEAST_SETTINGS -> onOpenBeastSettings
+        SettingsIds.DATA -> onOpenData
+        SettingsIds.AI_PROVIDERS -> onOpenAiProviders
+        SettingsIds.DAILY_REPORT_AI -> onOpenDailyReportAi
+        SettingsIds.ACCOUNT -> onOpenAccount
+        SettingsIds.LOCK -> onOpenAppLock
+        SettingsIds.SIGN_OUT -> ({ showSignOut = true })
+        else -> onOpenAbout
+    }
+
+    SettingsPage {
         BackHeader(title = "Settings", onBack = onNavigateBack)
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().imePadding(),
-            contentPadding = PaddingValues(
-                start = Spacing.screenH, end = Spacing.screenH,
-                top = Spacing.listTop, bottom = Spacing.screenBottomInset
-            ),
-            verticalArrangement = Arrangement.spacedBy(Spacing.listGap)
-        ) {
-            item {
-                ProfileHeader(
-                    name = settings?.userName ?: "",
-                    subtitle = "Your Daybook",
-                    photoPath = profilePhotoPath,
-                    onEditName = { if (editingName) viewModel.commitName(); editingName = !editingName },
-                    onPickPhoto = pickPhoto
+        SettingsScrollBody(Modifier.weight(1f)) {
+            ProfileHeader(
+                name = settings?.userName ?: "",
+                subtitle = "Your Daybook",
+                photoPath = profilePhotoPath,
+                onEditName = { if (editingName) viewModel.commitName(); editingName = !editingName },
+                onPickPhoto = pickPhoto,
+                onRemovePhoto = viewModel::onRemoveProfilePhoto
+            )
+            photoError?.let {
+                Text(it, style = DaybookText.Caption, color = DaybookColors.Warning, modifier = Modifier.padding(top = 6.dp))
+            }
+            if (editingName) {
+                Spacer(Modifier.height(12.dp))
+                DaybookTextField(
+                    value = nameDraft ?: settings?.userName ?: "",
+                    onValueChange = { viewModel.onNameDraftChange(it) },
+                    label = "Name",
+                    placeholder = "Add your name"
                 )
-                if (profilePhotoPath != null) {
-                    // v0.5.3 Phase 4 (§4.3) — TextLink primitive (44dp tap target).
-                    TextLink(
-                        "Remove photo",
-                        onClick = viewModel::onRemoveProfilePhoto,
-                        color = DaybookColors.TextMuted,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
+                AnimatedVisibility(visible = nameSavedCue, enter = fadeIn(), exit = fadeOut()) {
+                    Text("Saved", style = DaybookText.Metadata, color = DaybookColors.TextMuted, modifier = Modifier.padding(top = 6.dp))
                 }
-                photoError?.let {
-                    Text(
-                        it,
-                        style = DaybookText.Caption,
-                        color = DaybookColors.Warning,
-                        modifier = Modifier.padding(top = 6.dp)
-                    )
-                }
-                if (editingName) {
-                    Spacer(Modifier.height(12.dp))
-                    DaybookTextField(
-                        value = nameDraft ?: settings?.userName ?: "",
-                        onValueChange = { viewModel.onNameDraftChange(it) },
-                        label = "Name",
-                        placeholder = "Add your name"
-                    )
-                    AnimatedVisibility(visible = nameSavedCue, enter = fadeIn(), exit = fadeOut()) {
-                        Text(
-                            "Saved",
-                            style = DaybookText.Metadata,
-                            color = DaybookColors.TextMuted,
-                            modifier = Modifier.padding(top = 6.dp)
-                        )
+            }
+
+            Spacer(Modifier.height(Spacing.lg))
+            DaybookTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = null,
+                placeholder = "Search settings"
+            )
+            Spacer(Modifier.height(Spacing.lg))
+
+            if (visibleGroups.isEmpty()) {
+                Text(
+                    "No settings match \"${query.trim()}\". Try a word like theme, reminder or backup.",
+                    style = DaybookText.CardSubtitle,
+                    color = DaybookColors.TextMuted,
+                    modifier = Modifier.padding(vertical = Spacing.lg)
+                )
+            }
+
+            var showSignOutRow = false
+            visibleGroups.forEach { (section, allRows) ->
+                val rows = allRows.filter { it.id != SettingsIds.SIGN_OUT }
+                if (allRows.size != rows.size) showSignOutRow = true
+                if (rows.isNotEmpty()) {
+                    SettingsSection(section.title, subtitle = if (query.isBlank()) section.blurb else null) {
+                        rows.forEachIndexed { i, row ->
+                            if (i > 0) SettingsRowDivider()
+                            SettingsNavRow(
+                                icon = iconFor(row.id),
+                                title = row.title,
+                                subtitle = row.subtitle,
+                                onClick = actionFor(row.id)
+                            )
+                        }
                     }
                 }
             }
-
-            item {
-                SettingsGroup {
-                    SettingsRow(
-                        icon = MI.Filled.Person,
-                        title = "Account & sync",
-                        subtitle = accountSubtitle,
-                        onClick = onOpenAccount
-                    )
-                    SettingsRowDivider()
-                    SettingsRow(
-                        icon = DaybookIcons.Palette,
-                        title = "Appearance",
-                        subtitle = "$accentName · ${fontChoice.label}",
-                        onClick = onOpenAppearance
-                    )
-                    SettingsRowDivider()
-                    SettingsRow(
-                        icon = MI.Filled.DateRange,
-                        title = "Today & calendar",
-                        subtitle = "Week start, clock, greeting, streaks",
-                        onClick = onOpenTodayCalendar
-                    )
-                    SettingsRowDivider()
-                    SettingsRow(
-                        icon = MI.Filled.Notifications,
-                        title = "Reminders & notifications",
-                        subtitle = notifSubtitle,
-                        onClick = onOpenNotifications
-                    )
-                    SettingsRowDivider()
-                    SettingsRow(
-                        icon = DaybookIcons.Lock,
-                        title = "Privacy & lock",
-                        subtitle = if (appLockEnabled) "On" else "Off",
-                        onClick = onOpenAppLock
-                    )
-                    SettingsRowDivider()
-                    SettingsRow(
-                        icon = DaybookIcons.ImportExport,
-                        title = "Backup & data",
-                        subtitle = "Back up or restore your data",
-                        onClick = onOpenData
-                    )
-                    SettingsRowDivider()
-                    // DAILY_REPORT_PLAN.md §3.2 — a main-app section (not Beast Mode Settings).
-                    SettingsRow(
-                        icon = DaybookIcons.Bolt,
-                        title = "AI Providers",
-                        subtitle = "API keys for the Daily Report's AI summary",
-                        onClick = onOpenAiProviders
-                    )
-                    SettingsRowDivider()
-                    // DAILY_REPORT_REDESIGN_PLAN.md §2/§6/§7 — meta-prompt + category toggles +
-                    // Chat's custom context date range.
-                    SettingsRow(
-                        icon = DaybookIcons.Bolt,
-                        title = "Daily Report AI",
-                        subtitle = "Custom instructions and what the AI can see",
-                        onClick = onOpenDailyReportAi
-                    )
-                    SettingsRowDivider()
-                    SettingsRow(
-                        icon = MI.Filled.Info,
-                        title = "About & help",
-                        subtitle = "Version, replay the tour, diagnostics",
-                        onClick = onOpenAbout
-                    )
-                }
+            if (showSignOutRow) {
+                SettingsPrimaryRow(
+                    icon = MI.AutoMirrored.Filled.ExitToApp,
+                    title = "Sign out",
+                    onClick = { showSignOut = true }
+                )
             }
 
-            // v0.5.1 §M: the "Monthly backup reminder" SettingsGroup used to sit here. Removed —
-            // the feature had no scheduling logic behind it, only a switch. Its dead column
-            // `backup_reminder_enabled` was dropped by MIGRATION_11_12 (v0.5.2 D2).
-
-            item {
-                // A7 (§3.8.1) — exactly one row. Every actual Workout *setting* (weight unit,
-                // accent, rest timer default, Show-on-Today) lives on Beast Mode's own settings
-                // screen, reachable only from inside it — this row is the entrance, not a
-                // setting itself, so it stays behind no toggle, ever.
-                SectionHeader("Workout", subtitle = "Beast Mode has its own settings, inside it.")
-                SettingsGroup {
-                    SettingsRow(
-                        icon = ImageVector.vectorResource(R.drawable.ic_workout),
-                        title = "Open Workout",
-                        onClick = onOpenWorkout
-                    )
-                }
-            }
-
-            item {
-                // v0.5.4 Phase 1 (S1) — sign out from the hub. Own group above the version footer;
-                // no chevron (it is an action, not a nav row). Confirm via DaybookAlertDialog below.
-                SettingsGroup {
-                    SettingsRow(
-                        icon = MI.AutoMirrored.Filled.ExitToApp,
-                        title = "Sign out",
-                        onClick = { showSignOut = true },
-                        trailing = {}
-                    )
-                }
-            }
-
-            item {
-                // v0.5.3 Phase 5 (§5.12) — the app's one deliberately centred standalone label:
-                // CardTitle "Daybook" over a Metadata version line.
-                // UX overhaul item 5 — the footer now just opens About & help; "Copy crash log"
-                // and everything else moved into that screen.
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(AppShapes.card)
-                        .clickableImpl(remember { MutableInteractionSource() }, onOpenAbout)
-                        .padding(top = 24.dp, bottom = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 1 — the app's own launcher mark as a
-                    // brand touch here. Image (not Icon): ic_launcher_foreground already renders in
-                    // greyscale, so it re-themes cleanly under any AccentColor without needing a
-                    // content tint.
-                    Image(
-                        painter = painterResource(R.mipmap.ic_launcher_foreground),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .padding(bottom = 8.dp)
-                    )
-                    Text(
-                        "Daybook",
-                        style = DaybookText.CardTitle,
-                        color = DaybookColors.TextMuted
-                    )
-                    Text(
-                        "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                        style = DaybookText.Metadata,
-                        color = DaybookColors.TextMuted // finding 10
-                    )
-                }
-            }
+            SettingsVersionFooter(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
         }
+    }
+}
+
+/** Page shell: the theme's backdrop (plain bg, Glass room light, Aurora sky) behind a full-size column. */
+@Composable
+internal fun SettingsPage(content: @Composable ColumnScope.() -> Unit) {
+    Box(Modifier.fillMaxSize()) {
+        com.daybook.app.ui.theme.ThemeBackdrop()
+        Column(Modifier.fillMaxSize(), content = content)
     }
 }
 
@@ -394,31 +317,20 @@ fun SettingsScreen(
 /* Sub-screen shell                                                           */
 /* ------------------------------------------------------------------------- */
 
+/**
+ * Shell for every settings sub-screen: pinned [BackHeader] + ONE scroll body ([SettingsScrollBody],
+ * which handles keyboard + navigation-bar insets). The body takes `weight(1f)` so it is bounded by
+ * the space under the header; never put another vertical scroller or a LazyColumn inside [content].
+ */
 @Composable
 internal fun SettingsSubScreen(
     title: String,
     onNavigateBack: () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(DaybookColors.Bg)
-    ) {
-        // v0.5.3 Phase 4 (§4.1) — pinned back header; the in-list BigHeadline(title) is gone.
+    SettingsPage {
         BackHeader(title = title, onBack = onNavigateBack)
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .imePadding()
-                .padding(
-                    start = Spacing.screenH, end = Spacing.screenH,
-                    top = Spacing.listTop, bottom = Spacing.screenBottomInset
-                )
-        ) {
-            content()
-        }
+        SettingsScrollBody(Modifier.weight(1f), content = content)
     }
 }
 
@@ -429,177 +341,55 @@ internal fun SettingsSubScreen(
 @Composable
 fun AppearanceSettingsScreen(
     onNavigateBack: () -> Unit = {},
+    // Opens the per-mode theme editor; argument is the AppMode storage key ("DAYBOOK" / "BEAST").
+    onOpenTheme: (String) -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val fontChoice by viewModel.fontChoice.collectAsStateWithLifecycle()
-    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
-    val darkStyle by viewModel.darkStyle.collectAsStateWithLifecycle()
-    val lightStyle by viewModel.lightStyle.collectAsStateWithLifecycle()
-    val cornerScale by viewModel.cornerScale.collectAsStateWithLifecycle()
     val hapticsEnabled by viewModel.hapticsEnabled.collectAsStateWithLifecycle()
+    val themeId by viewModel.themeId.collectAsStateWithLifecycle()
     SettingsSubScreen("Appearance", onNavigateBack) {
-        // UX overhaul item 4 — app theme. Light is the fresh-install default (build 43).
-        SectionHeader("Theme", subtitle = "Choose a dark or light look, or follow your system setting.")
-        SettingsGroup {
-            Column(Modifier.padding(Spacing.cardInner)) {
-                SegmentedControl(
-                    options = listOf(
-                        SegmentSpec("DARK", "Dark"),
-                        SegmentSpec("LIGHT", "Light"),
-                        SegmentSpec("SYSTEM", "System")
-                    ),
-                    selectedKey = themeMode.storageKey,
-                    onSelect = { viewModel.setThemeMode(ThemeMode.fromKeyOrDefault(it)) }
-                )
-            }
+        SettingsSection("Theme", subtitle = "Daybook and Beast Mode each keep their own style and palette.") {
+            SettingsNavRow(
+                icon = DaybookIcons.Palette,
+                title = "Daybook theme",
+                value = appearanceSummary(themeId, "", ""),
+                onClick = { onOpenTheme("DAYBOOK") }
+            )
+            SettingsRowDivider()
+            SettingsNavRow(
+                icon = ImageVector.vectorResource(R.drawable.ic_workout),
+                title = "Beast Mode theme",
+                subtitle = "Style, palette and accent for workouts",
+                onClick = { onOpenTheme("BEAST") }
+            )
         }
 
-        // UX refinement round — Item 3 (D1): a Dark-style and a Light-style picker, both always
-        // shown so the user can configure the mode they're not currently in. Live preview: both
-        // feed DaybookTheme at the Activity root, so picking one restyles the whole app — and
-        // this very screen — instantly.
-        Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader("Dark style", subtitle = "Background palette used in dark mode.")
-        SettingsGroup {
-            Column(Modifier.padding(Spacing.cardInner)) {
-                StyleSwatchRow(DarkStyle.entries, current = darkStyle, onPick = viewModel::setDarkStyle)
-            }
-        }
-
-        Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader("Light style", subtitle = "Background palette used in light mode.")
-        SettingsGroup {
-            Column(Modifier.padding(Spacing.cardInner)) {
-                StyleSwatchRow(LightStyle.entries, current = lightStyle, onPick = viewModel::setLightStyle)
-            }
-        }
-
-        // UX refinement round — Item 4 (LD10/LD11/LD12): the global corner-radius slider.
-        Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader("Corners", subtitle = "How rounded cards, buttons and fields look.")
-        SettingsGroup {
-            Column(Modifier.padding(Spacing.cardInner)) {
-                val valueCaption = when {
-                    cornerScale <= 0f -> "Square"
-                    cornerScale == com.daybook.app.ui.theme.DEFAULT_CORNER_SCALE -> "${cornerScale}× · Default"
-                    else -> "${cornerScale}×"
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Square", style = DaybookText.Caption, color = DaybookColors.TextMuted)
-                    Text(valueCaption, style = DaybookText.Caption, color = DaybookColors.TextMuted)
-                    Text("Round", style = DaybookText.Caption, color = DaybookColors.TextMuted)
-                }
-                Slider(
-                    value = cornerScale,
-                    onValueChange = viewModel::setCornerScale,
-                    valueRange = MIN_CORNER_SCALE..MAX_CORNER_SCALE,
-                    steps = CORNER_SCALE_SLIDER_STEPS,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { stateDescription = valueCaption }
-                )
-            }
-        }
-
-        Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader("Accent color", subtitle = "Tints buttons, toggles and highlights across the app.")
-        SettingsGroup {
-            Column(Modifier.padding(Spacing.cardInner)) {
-                val current = settings?.accentColor ?: AccentColor.DEFAULT
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    val darkTheme = com.daybook.app.ui.theme.isDaybookDarkThemeActive
-                    AccentColor.entries.forEach { a ->
-                        // v0.5.3 Phase 5 (§5.13 / backlog #24) — shared Swatch grammar with TintPicker:
-                        // rounded-square, 44dp target, selected Check.
-                        Swatch(
-                            color = a.colorFor(darkTheme),
-                            selected = a == current,
-                            onClick = { if (settings != null) viewModel.setAccentColor(a.storageKey) },
-                            checkColor = DaybookColors.OnAccent,
-                            contentDescription = a.name.lowercase().replaceFirstChar { it.uppercase() }
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader("Font", subtitle = "Changes the typeface across the whole app.")
-        // v0.5.3 Phase 5 (§5.13) — SettingsGroup container. A font list needs no per-row leading
-        // icon (unlike the hub's badged rows); the family preview on each label carries it.
-        SettingsGroup {
-          Column(Modifier.padding(horizontal = Spacing.cardInner)) {
-            FontChoice.entries.forEachIndexed { index, choice ->
-                if (index > 0) {
-                    HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
-                }
-                val selected = choice == fontChoice
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickableImpl(remember { MutableInteractionSource() }) {
-                            viewModel.setFontChoice(choice.storageKey)
-                        }
-                        .padding(vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        choice.label,
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontFamily = fontChoiceFamily(choice)
-                        ),
-                        color = DaybookColors.TextPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (selected) {
-                        Icon(
-                            MI.Filled.Check,
-                            contentDescription = "Selected",
-                            tint = LocalAccent.current,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-          }
-        }
-
-        Spacer(Modifier.height(Spacing.listGap))
         // UX overhaul item 5 / 8.6 — the standalone Navigation sub-screen folded in here.
         NavigationLayoutSections(viewModel)
 
-        // UX overhaul item 8.3 — the "Reduce motion" (was "Accessibility"/"Motion") toggle is
-        // removed. The reduce_motion column stays live and is still OR-ed with the OS
-        // "Remove animations" setting in effectiveReduceMotion().
+        // UX overhaul item 8.3 — the "Reduce motion" toggle is removed from the UI. The
+        // reduce_motion column stays live and is still OR-ed with the OS "Remove animations"
+        // setting in effectiveReduceMotion().
 
-        Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader("Feel", subtitle = "Tactile feedback for taps and actions.")
-        SettingsGroup {
-            Column(Modifier.padding(Spacing.cardInner)) {
-                SettingsToggleRow(
-                    label = "Vibration / Haptics",
-                    subtitle = "Short vibration feedback on taps, toggles, and completions.",
-                    checked = hapticsEnabled,
-                    onCheckedChange = viewModel::setHapticsEnabled
-                )
-            }
+        GlassSettingsSection()
+
+        SettingsSection("Feel", subtitle = "Tactile feedback for taps and actions.") {
+            SettingsSwitchRow(
+                icon = DaybookIcons.Bolt,
+                title = "Vibration / Haptics",
+                subtitle = "Short vibration feedback on taps, toggles, and completions.",
+                checked = hapticsEnabled,
+                onCheckedChange = viewModel::setHapticsEnabled
+            )
         }
     }
 }
 
 /* ------------------------------------------------------------------------- */
-/* Shared toggle row                                                          */
+/* Shared toggle row (free-form; prefer SettingsSwitchRow inside a card)      */
 /* ------------------------------------------------------------------------- */
 
-/** A label + optional subtitle + trailing [Switch]; the whole row toggles. Dark-only palette. */
+/** A label + optional subtitle + trailing [Switch]; the whole row toggles. */
 @Composable
 internal fun SettingsToggleRow(
     label: String,
@@ -608,62 +398,10 @@ internal fun SettingsToggleRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     enabled: Boolean = true
-) {
-    val haptics = com.daybook.app.ui.theme.rememberDaybookHaptics()
-    val toggle: (Boolean) -> Unit = { next ->
-        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        onCheckedChange(next)
-    }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickableImpl(remember { MutableInteractionSource() }) { if (enabled) toggle(!checked) }
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                label,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (enabled) DaybookColors.TextPrimary else DaybookColors.TextFaint
-            )
-            if (subtitle != null) {
-                Text(subtitle, style = DaybookText.Caption, color = DaybookColors.TextMuted)
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = { if (enabled) toggle(it) },
-            enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = LocalAccent.current,
-                checkedThumbColor = DaybookColors.OnAccent
-            )
-        )
-    }
-}
-
-/** rec 5 — a "Start" / "End" quiet-hours time row; greyed out and inert when the switch is off. */
-@Composable
-private fun QuietTimeRow(label: String, value: String, enabled: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (enabled) DaybookColors.TextPrimary else DaybookColors.TextFaint,
-            modifier = Modifier.weight(1f)
-        )
-        Box(Modifier.weight(1f)) {
-            GhostButton(
-                text = value,
-                onClick = onClick,
-                enabled = enabled,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-}
+) = SettingsSwitchRow(
+    icon = null, title = label, checked = checked, onCheckedChange = onCheckedChange,
+    modifier = modifier, subtitle = subtitle, enabled = enabled
+)
 
 /* ------------------------------------------------------------------------- */
 /* Today & calendar (rec 1 / 2 / 6)                                           */
@@ -675,116 +413,93 @@ fun TodayCalendarSettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     // UX overhaul item 8.1 / 8.2 / 8.11 — the greeting-tone / hero-style / streak-mode / rest-days /
-    // default-calendar-view columns stay live but their tuning UI is hidden, so they are no longer
-    // read here.
+    // default-calendar-view columns stay live but their tuning UI is hidden.
     val weekStart by viewModel.weekStart.collectAsStateWithLifecycle()
     val clock24h by viewModel.clock24h.collectAsStateWithLifecycle()
     val greetingTone by viewModel.greetingTone.collectAsStateWithLifecycle()
     val hideResolved by viewModel.homeHideResolved.collectAsStateWithLifecycle()
     val showStreaks by viewModel.showStreaks.collectAsStateWithLifecycle()
 
-    SettingsSubScreen("Today & calendar", onNavigateBack) {
-        // ---- Calendar (rec 1) ------------------------------------------------------------
-        SectionHeader("Calendar")
-        SettingsGroup {
-            Column(Modifier.padding(Spacing.cardInner), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("Week starts on", style = MaterialTheme.typography.bodyLarge, color = DaybookColors.TextPrimary)
-                SegmentedControl(
-                    options = listOf(
-                        SegmentSpec("SUNDAY", "Sun"),
-                        SegmentSpec("MONDAY", "Mon"),
-                        SegmentSpec("SATURDAY", "Sat")
-                    ),
-                    selectedKey = weekStart,
-                    onSelect = viewModel::setWeekStart
-                )
-                HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
-                SettingsToggleRow(
-                    label = "24-hour time",
-                    subtitle = "Show times as 18:05 instead of 6:05 PM.",
-                    checked = clock24h,
-                    onCheckedChange = viewModel::setClock24h
-                )
-                // UX overhaul item 8.11 — "Default calendar view" UI removed. The
-                // calendar_default_expanded column stays live and is still read by HomeScreen.
-            }
+    SettingsSubScreen("Today & habits", onNavigateBack) {
+        SettingsSection("Calendar") {
+            SettingsSegmentedRow(
+                icon = MI.Filled.DateRange,
+                title = "Week starts on",
+                options = listOf(
+                    SegmentSpec("SUNDAY", "Sun"),
+                    SegmentSpec("MONDAY", "Mon"),
+                    SegmentSpec("SATURDAY", "Sat")
+                ),
+                selectedKey = weekStart,
+                onSelect = viewModel::setWeekStart
+            )
+            SettingsRowDivider()
+            SettingsSwitchRow(
+                icon = DaybookIcons.Clock,
+                title = "24-hour time",
+                subtitle = "Show times as 18:05 instead of 6:05 PM.",
+                checked = clock24h,
+                onCheckedChange = viewModel::setClock24h
+            )
         }
 
-        Spacer(Modifier.height(Spacing.listGap))
-
-        // ---- Greeting (rec 2) — UX overhaul item 8.1: 3 controls collapsed to one. ------
-        // L2 — the Full/Simple/Off segmented control had no indication of what each does;
-        // ships per LD14 as a label subtitle, not help text (D2).
-        SectionHeader("Greeting", subtitle = "How much the Today greeting says.")
-        SettingsGroup {
-            Column(Modifier.padding(Spacing.cardInner)) {
-                // Full = WARM + time-of-day word; Simple = PLAIN; Off = MINIMAL. Also pins
-                // hero_style to COUNT_LEFT (the Hero-line radio is retired). The underlying
-                // greeting_tone / greeting_time_word / hero_style columns stay live.
-                val greetingKey = when (greetingTone) {
-                    "WARM" -> "FULL"
-                    "MINIMAL" -> "OFF"
-                    else -> "SIMPLE"
-                }
-                SegmentedControl(
-                    options = listOf(
-                        SegmentSpec("FULL", "Full"),
-                        SegmentSpec("SIMPLE", "Simple"),
-                        SegmentSpec("OFF", "Off")
-                    ),
-                    selectedKey = greetingKey,
-                    onSelect = { key ->
-                        when (key) {
-                            "FULL" -> { viewModel.setGreetingTone("WARM"); viewModel.setGreetingTimeWord(true) }
-                            "SIMPLE" -> { viewModel.setGreetingTone("PLAIN"); viewModel.setGreetingTimeWord(false) }
-                            "OFF" -> { viewModel.setGreetingTone("MINIMAL"); viewModel.setGreetingTimeWord(false) }
-                        }
-                        viewModel.setHeroStyle("COUNT_LEFT")
+        // UX overhaul item 8.1: 3 controls collapsed to one.
+        // Full = WARM + time-of-day word; Simple = PLAIN; Off = MINIMAL. Also pins hero_style to
+        // COUNT_LEFT. The underlying greeting_tone / greeting_time_word / hero_style columns stay live.
+        SettingsSection("Greeting", subtitle = "How much the Today greeting says.") {
+            val greetingKey = when (greetingTone) {
+                "WARM" -> "FULL"
+                "MINIMAL" -> "OFF"
+                else -> "SIMPLE"
+            }
+            SettingsSegmentedRow(
+                icon = MI.Filled.Person,
+                title = "Greeting style",
+                options = listOf(
+                    SegmentSpec("FULL", "Full"),
+                    SegmentSpec("SIMPLE", "Simple"),
+                    SegmentSpec("OFF", "Off")
+                ),
+                selectedKey = greetingKey,
+                onSelect = { key ->
+                    when (key) {
+                        "FULL" -> { viewModel.setGreetingTone("WARM"); viewModel.setGreetingTimeWord(true) }
+                        "SIMPLE" -> { viewModel.setGreetingTone("PLAIN"); viewModel.setGreetingTimeWord(false) }
+                        "OFF" -> { viewModel.setGreetingTone("MINIMAL"); viewModel.setGreetingTimeWord(false) }
                     }
-                )
-            }
+                    viewModel.setHeroStyle("COUNT_LEFT")
+                }
+            )
         }
 
-        Spacer(Modifier.height(Spacing.listGap))
-
-        // ---- Reminders list (rec 3, hide-resolved only) ------------------------------
-        SectionHeader("Reminders list")
-        SettingsGroup {
-            Column(Modifier.padding(Spacing.cardInner)) {
-                SettingsToggleRow(
-                    label = "Hide resolved reminders by default",
-                    subtitle = "The Today list starts with completed / skipped / logged items hidden.",
-                    checked = hideResolved,
-                    onCheckedChange = viewModel::setHomeHideResolved
-                )
-            }
+        SettingsSection("Reminders list") {
+            SettingsSwitchRow(
+                icon = DaybookIcons.CheckBox,
+                title = "Hide resolved reminders by default",
+                subtitle = "The Today list starts with completed / skipped / logged items hidden.",
+                checked = hideResolved,
+                onCheckedChange = viewModel::setHomeHideResolved
+            )
         }
 
-        Spacer(Modifier.height(Spacing.listGap))
-
-        // ---- Streaks (rec 6) — UX overhaul item 8.2: just the on/off toggle. -----------
-        // The streak_mode ("STRICT"/"LENIENT") and streak_rest_days columns stay live and are
-        // still read by StreakCalculator; only the Strict/Lenient + Rest-days UI is hidden.
-        SectionHeader("Streaks")
-        SettingsGroup {
-            Column(Modifier.padding(Spacing.cardInner)) {
-                SettingsToggleRow(
-                    label = "Show streak flames",
-                    // L1 — the old subtitle said "Hides…" while the label says "Show…", a direct
-                    // contradiction. Rewritten to describe what the toggle covers instead.
-                    subtitle = "The streak flame on Today and the streak figure on Detail stats. Turn this off to hide them.",
-                    checked = showStreaks,
-                    onCheckedChange = viewModel::setShowStreaks
-                )
-            }
+        // UX overhaul item 8.2: just the on/off toggle. streak_mode and streak_rest_days stay live.
+        SettingsSection("Streaks") {
+            SettingsSwitchRow(
+                icon = DaybookIcons.Flame,
+                title = "Show streak flames",
+                subtitle = "The streak flame on Today and the streak figure on Detail stats. Turn this off to hide them.",
+                checked = showStreaks,
+                onCheckedChange = viewModel::setShowStreaks
+            )
         }
     }
 }
 
-
 /* ------------------------------------------------------------------------- */
 /* Notifications & alarms                                                     */
 /* ------------------------------------------------------------------------- */
+
+private val SNOOZE_CHOICES = listOf(10, 15, 20, 30, 45, 60, 90, 120)
 
 @Composable
 fun NotificationSettingsScreen(
@@ -798,8 +513,7 @@ fun NotificationSettingsScreen(
         LifecycleResumeEffect(Unit) { tick++; onPauseOrDispose { } }
 
         // App-level toggle AND per-channel state. A channel the user turned off reports
-        // IMPORTANCE_NONE and silently drops every post while the app-level check still
-        // says "enabled" — so showing only the app-level state hides the real blocker.
+        // IMPORTANCE_NONE and silently drops every post while the app-level check still says "enabled".
         val blockReason = remember(tick) { viewModel.notificationBlockReason() }
         val notifsOn = blockReason == null
         val exactOn = remember(tick) {
@@ -808,9 +522,7 @@ fun NotificationSettingsScreen(
             else true
         }
         // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 12 (N-5): an OEM battery restriction can silently
-        // drain the 7-day reminder window with no signal the user ever sees — surface both real
-        // platform APIs (not just the generic "on some phones..." caption below, which stays as a
-        // model-specific hint since Android's own APIs don't cover every OEM's proprietary killer).
+        // drain the 7-day reminder window with no signal the user ever sees.
         val batteryOk = remember(tick) {
             val ignoringOptimizations = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager)
                 .isIgnoringBatteryOptimizations(ctx.packageName)
@@ -844,9 +556,8 @@ fun NotificationSettingsScreen(
             ) openAppNotificationSettings()
         }
 
-        SectionHeader("Permissions", subtitle = "Reminders can only alert you when both are allowed.")
-        FormGroup(title = null) {
-            PermissionRow(label = "Notifications", granted = notifsOn, onFix = {
+        SettingsSection("Permissions", subtitle = "Reminders can only alert you when all three are allowed.") {
+            PermissionRow(MI.Filled.Notifications, "Notifications", notifsOn) {
                 val act = ctx as? Activity
                 val perm = Manifest.permission.POST_NOTIFICATIONS
                 val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -862,9 +573,9 @@ fun NotificationSettingsScreen(
                 } else {
                     openAppNotificationSettings()
                 }
-            })
-            Spacer(Modifier.height(12.dp))
-            PermissionRow(label = "Exact alarms", granted = exactOn, onFix = {
+            }
+            SettingsRowDivider()
+            PermissionRow(DaybookIcons.AlarmClock, "Exact alarms", exactOn) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     safeStart(
                         Intent(
@@ -874,11 +585,10 @@ fun NotificationSettingsScreen(
                         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName))
                     )
                 }
-            })
-            Spacer(Modifier.height(12.dp))
-            PermissionRow(label = "Battery", granted = batteryOk, onFix = {
-                // Some OEM builds don't implement this action; fall back to the app's own details
-                // page, then to general Settings, then a Toast (safeStart never throws).
+            }
+            SettingsRowDivider()
+            PermissionRow(DaybookIcons.Bolt, "Battery", batteryOk) {
+                // Some OEM builds don't implement this action; fall back to the app's details page, then a Toast.
                 safeStart(
                     Intent(
                         Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
@@ -886,63 +596,38 @@ fun NotificationSettingsScreen(
                     ),
                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName))
                 )
-            })
-            if (!notifsOn || !exactOn || !batteryOk) {
-                Spacer(Modifier.height(8.dp))
-                // v0.5.3 Phase 5 (§5.14) — shorter copy; only shown while a permission is actually off.
-                Text(
-                    (blockReason?.plus(". ") ?: "") +
-                        "On some phones (e.g. Motorola) also set Daybook's battery usage to Unrestricted.",
-                    style = DaybookText.Caption,
-                    color = DaybookColors.Warning
-                )
             }
         }
-
-        Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader("Privacy", subtitle = "Reminder names can be shown on a locked phone.")
-        FormGroup(title = null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Hide names on lock screen", style = MaterialTheme.typography.bodyLarge, color = DaybookColors.TextPrimary, modifier = Modifier.weight(1f))
-                androidx.compose.material3.Switch(
-                    checked = hideNames,
-                    onCheckedChange = { hideNames = it; privacyPrefs.hideNamesOnLockScreen = it }
-                )
-            }
+        if (!notifsOn || !exactOn || !batteryOk) {
+            SettingsNote(
+                (blockReason?.plus(". ") ?: "") +
+                    "On some phones (e.g. Motorola) also set Daybook's battery usage to Unrestricted.",
+                color = DaybookColors.Warning,
+                modifier = Modifier.padding(bottom = Spacing.lg)
+            )
         }
 
-        Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader(
+        SettingsSection("Lock screen", subtitle = "Reminder names can be shown on a locked phone.") {
+            SettingsSwitchRow(
+                icon = DaybookIcons.Lock,
+                title = "Hide names on lock screen",
+                checked = hideNames,
+                onCheckedChange = { hideNames = it; privacyPrefs.hideNamesOnLockScreen = it }
+            )
+        }
+
+        SettingsSection(
             "Batch check-in",
             subtitle = "When the single daily notification for your Batch-type habits fires. Stored on this phone and not synced."
-        )
-        FormGroup(title = null) {
+        ) {
             val checkinHhmm by viewModel.habitCheckinTime.collectAsStateWithLifecycle()
             var showTimePicker by remember { mutableStateOf(false) }
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "Check-in time",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = DaybookColors.TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                // v0.5.4 Phase 1 (S2) — wrap the button in a weighted Box (mirrors DateFieldRow),
-                // so it fills its half instead of grabbing the whole row and collapsing the label.
-                Box(Modifier.weight(1f)) {
-                    GhostButton(
-                        text = DateTimeUtils.formatTime(DateTimeUtils.stringToTime(checkinHhmm), clock24h),
-                        onClick = { showTimePicker = true },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
+            SettingsValueRow(
+                icon = DaybookIcons.Clock,
+                title = "Check-in time",
+                value = DateTimeUtils.formatTime(DateTimeUtils.stringToTime(checkinHhmm), clock24h),
+                onClick = { showTimePicker = true }
+            )
             if (showTimePicker) {
                 TimePickerDialog(
                     initial = DateTimeUtils.stringToTime(checkinHhmm),
@@ -953,27 +638,34 @@ fun NotificationSettingsScreen(
             }
         }
 
-        // ---- Quiet hours (rec 5) --------------------------------------------------------
-        Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader(
+        // ---- Quiet hours (rec 5) ----------------------------------------------------------
+        SettingsSection(
             "Quiet hours",
-            subtitle = "Reminders due inside this window are held until it ends — nothing is dropped."
-        )
-        FormGroup(title = null) {
+            subtitle = "Reminders due inside this window are held until it ends. Nothing is dropped."
+        ) {
             val qhEnabled by viewModel.quietHoursEnabled.collectAsStateWithLifecycle()
             val qhStart by viewModel.quietStart.collectAsStateWithLifecycle()
             val qhEnd by viewModel.quietEnd.collectAsStateWithLifecycle()
             var showQhStart by remember { mutableStateOf(false) }
             var showQhEnd by remember { mutableStateOf(false) }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                SettingsToggleRow(
-                    label = "Quiet hours",
-                    checked = qhEnabled,
-                    onCheckedChange = viewModel::setQuietHoursEnabled
-                )
-                QuietTimeRow("Start", DateTimeUtils.formatTime(DateTimeUtils.stringToTime(qhStart), clock24h), qhEnabled) { showQhStart = true }
-                QuietTimeRow("End", DateTimeUtils.formatTime(DateTimeUtils.stringToTime(qhEnd), clock24h), qhEnabled) { showQhEnd = true }
-            }
+            SettingsSwitchRow(
+                icon = DaybookIcons.Bedtime,
+                title = "Quiet hours",
+                checked = qhEnabled,
+                onCheckedChange = viewModel::setQuietHoursEnabled
+            )
+            SettingsRowDivider()
+            SettingsValueRow(
+                icon = DaybookIcons.Clock, title = "Start",
+                value = DateTimeUtils.formatTime(DateTimeUtils.stringToTime(qhStart), clock24h),
+                enabled = qhEnabled, onClick = { showQhStart = true }
+            )
+            SettingsRowDivider()
+            SettingsValueRow(
+                icon = DaybookIcons.Clock, title = "End",
+                value = DateTimeUtils.formatTime(DateTimeUtils.stringToTime(qhEnd), clock24h),
+                enabled = qhEnabled, onClick = { showQhEnd = true }
+            )
             if (showQhStart) {
                 TimePickerDialog(
                     initial = DateTimeUtils.stringToTime(qhStart),
@@ -992,57 +684,31 @@ fun NotificationSettingsScreen(
             }
         }
 
-        // ---- Notification break (cooldown) -----------------------------------------------
-        Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader("Notification break")
-        FormGroup(title = null) {
+        // ---- Notification break (cooldown) ------------------------------------------------
+        SettingsSection(
+            "Notification break",
+            subtitle = "Pause all reminders for a set number of days, including hydration, the batch " +
+                "check-in and the rest timer alert. Reminders during the break are recorded as skipped, " +
+                "and your schedule resumes automatically. The break follows the device clock, so moving " +
+                "the clock forward ends it early."
+        ) {
             val cooldownActive by viewModel.isCooldownActive.collectAsStateWithLifecycle()
             val cooldownUntilEpoch by viewModel.cooldownUntilEpoch.collectAsStateWithLifecycle()
             val savedDays by viewModel.cooldownDays.collectAsStateWithLifecycle()
-            // Local slider state — does not write to DB until the button is tapped.
+            // Local slider state; nothing is written until the button is tapped.
             var sliderDays by remember(savedDays) { mutableStateOf(savedDays.toFloat()) }
             val days = sliderDays.toInt()
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Pause all reminders for a set number of days, including hydration, the " +
-                           "batch check-in and the rest timer alert. Reminders during the break " +
-                           "are recorded as skipped, and your schedule resumes automatically. The break " +
-                           "follows the device clock, so moving the clock forward ends it early.",
-                    style = DaybookText.Caption,
-                    color = DaybookColors.TextMuted
-                )
-
-                Spacer(Modifier.height(4.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("1 day", style = DaybookText.Caption,
-                        color = DaybookColors.TextMuted)
-                    Text(
-                        "$days ${if (days == 1) "day" else "days"}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text("30 days", style = DaybookText.Caption,
-                        color = DaybookColors.TextMuted)
-                }
-
-                Slider(
-                    value = sliderDays,
-                    onValueChange = { sliderDays = it },
-                    valueRange = 1f..30f,
-                    steps = 28, // 28 steps = 30 positions (1 through 30)
-                    modifier = Modifier.fillMaxWidth()
-                )
-
+            SettingsSliderRow(
+                icon = DaybookIcons.AlarmClock,
+                title = "Break length",
+                value = sliderDays,
+                onValueChange = { sliderDays = it },
+                valueRange = 1f..30f,
+                steps = 28, // 28 steps = 30 positions (1 through 30)
+                valueLabel = "$days ${if (days == 1) "day" else "days"}"
+            )
+            SettingsRowDivider(indented = false)
+            SettingsContentRow {
                 if (cooldownActive) {
                     // Minute ticker so the count stays right while the screen is open.
                     val nowMs by produceState(System.currentTimeMillis(), cooldownActive) {
@@ -1051,50 +717,43 @@ fun NotificationSettingsScreen(
                     val remaining = cooldownUntilEpoch - nowMs
                     val daysLeft = ((remaining / 86_400_000L) + 1L).coerceAtLeast(1L)
                     Text(
-                        text = "Break active — $daysLeft ${if (daysLeft == 1L) "day" else "days"} remaining.",
+                        text = "Break active: $daysLeft ${if (daysLeft == 1L) "day" else "days"} remaining.",
                         style = DaybookText.Caption,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    Spacer(Modifier.height(4.dp))
-                    OutlinedButton(
-                        onClick = { viewModel.clearCooldown() },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = { viewModel.clearCooldown() }, modifier = Modifier.fillMaxWidth()) {
                         Text("End break early")
                     }
                 } else {
-                    Button(
-                        onClick = { viewModel.startCooldown(days) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    Button(onClick = { viewModel.startCooldown(days) }, modifier = Modifier.fillMaxWidth()) {
                         Text("Start $days-day break")
                     }
                 }
             }
         }
 
-        // ---- Per-item snooze (DB v40). Settings-only entry point. -----------------------
+        // ---- Per-item snooze (DB v40). Settings-only entry point. -------------------------
         ItemSnoozeSection()
 
-        // ---- Default snooze (rec 3 / N2) ----------------------------------------------
-        Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader("Default snooze")
-        FormGroup(title = null) {
+        // ---- Default snooze (rec 3 / N2) --------------------------------------------------
+        SettingsSection("Default snooze") {
             val snoozeMin by viewModel.defaultSnoozeMinutes.collectAsStateWithLifecycle()
-            Text(
-                "New reminders start with this snooze interval. The batch check-in also uses it.",
-                style = DaybookText.Caption,
-                color = DaybookColors.TextMuted
+            // Floor at 10 min: below that, Doze rate-limits setExactAndAllowWhileIdle to roughly one
+            // delivery per app per ~9-10 min, so a shorter interval silently degrades anyway.
+            val choices = remember(snoozeMin) { (SNOOZE_CHOICES + snoozeMin).distinct().sorted() }
+            SettingsDropdownRow(
+                icon = DaybookIcons.AlarmClock,
+                title = "Snooze interval",
+                subtitle = "New reminders start with this snooze interval. The batch check-in also uses it.",
+                options = choices.map { it.toString() to "$it min" },
+                selectedKey = snoozeMin.toString(),
+                onSelect = { viewModel.setDefaultSnoozeMinutes(it.toInt()) }
             )
-            Spacer(Modifier.height(8.dp))
-            SnoozeStepper(minutes = snoozeMin, onChange = viewModel::setDefaultSnoozeMinutes)
         }
 
-        // ---- Hydration habit ------------------------------------------------------------
-        HydrationSettingsSection(clock24h = clock24h)
-
-        // UX overhaul item 5 / 8.4 / 8.5 — "Updates" (Check for updates) and "Diagnostics"
-        // (Send test notification, Re-arm all reminders) moved to About & help.
+        // Hydration settings moved to Beast Mode settings (plan §7.2 / §9.2).
+        // "Updates" and "Diagnostics" live in About & help.
     }
 }
 
@@ -1106,8 +765,7 @@ fun NotificationSettingsScreen(
 fun DataSettingsScreen(
     onNavigateBack: () -> Unit = {},
     // Item 1 (BEAST_MODE_ROUND_2026-09-16_PLAN.md, step D) — "Add details for N new exercises"
-    // after a successful Hevy import, navigating into Beast Mode's review queue scoped to exactly
-    // this import's new ids.
+    // after a successful Hevy import, navigating into Beast Mode's review queue.
     onReviewNewExercises: (List<String>) -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
@@ -1117,10 +775,9 @@ fun DataSettingsScreen(
     val newHevyExerciseIds by viewModel.newHevyExerciseIds.collectAsStateWithLifecycle()
     val isExporting by viewModel.isExporting.collectAsStateWithLifecycle()
     val isImporting by viewModel.isImporting.collectAsStateWithLifecycle()
-    // v0.5.3 Phase 6 (D2) — (done, total) while a signed-in range export hydrates cloud months.
+    // (done, total) while a signed-in range export hydrates cloud months.
     val hydrateProgress by viewModel.hydrateProgress.collectAsStateWithLifecycle()
 
-    // v0.5.3 Phase 6 (D2) — the chosen export span. Defaults to "this month so far".
     var startDate by remember { mutableStateOf(LocalDate.now().withDayOfMonth(1)) }
     var endDate by remember { mutableStateOf(LocalDate.now()) }
     var showStartPicker by remember { mutableStateOf(false) }
@@ -1130,9 +787,7 @@ fun DataSettingsScreen(
     if (showStartPicker) {
         DaybookDatePickerDialog(
             initial = startDate,
-            // Bug fix: exporting a future date range makes no sense — no data exists yet for a
-            // day that hasn't happened. Structurally unselectable, matching the Ongoing-habit
-            // "Start" date picker's existing precedent.
+            // Exporting a future range makes no sense: no data exists yet.
             maxDate = LocalDate.now(),
             onDismiss = { showStartPicker = false },
             onConfirm = { picked ->
@@ -1159,7 +814,7 @@ fun DataSettingsScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let { viewModel.importFromUri(it) } }
 
-    // v0.5.3 Phase 5 (§5.15) — confirm before the picker, since import replaces all current data.
+    // Confirm before the picker, since import replaces all current data.
     var confirmImport by remember { mutableStateOf(false) }
     if (confirmImport) {
         DaybookAlertDialog(
@@ -1184,8 +839,7 @@ fun DataSettingsScreen(
         )
     }
 
-    // A8 (§3.9.1) — Hevy CSV import. Same confirm-first-then-pick order as the JSON import
-    // above; NOT destructive, since this merges (skipping duplicates) rather than replacing.
+    // A8 (§3.9.1) — Hevy CSV import. NOT destructive: it merges, skipping duplicates.
     val openHevyLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let { viewModel.importHevyFromUri(it) } }
@@ -1214,54 +868,47 @@ fun DataSettingsScreen(
     }
 
     SettingsSubScreen("Backup & data", onNavigateBack) {
-        // v0.5.3 Phase 6 (D2) — pick a start and end date, download a JSON of just that range.
-        SectionHeader(
+        val rangeValid = !startDate.isAfter(endDate)
+        SettingsSection(
             "Export a date range",
             subtitle = "Downloads a JSON of just the days you pick. On a signed-in account, months " +
                 "no longer stored on this phone are fetched from the cloud first."
-        )
-        FormGroup(title = null) {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.listGap)) {
-                DateFieldRow(
-                    label = "Start",
-                    value = startDate.format(dateFmt),
-                    enabled = !isExporting,
-                    onClick = { showStartPicker = true }
-                )
-                DateFieldRow(
-                    label = "End",
-                    value = endDate.format(dateFmt),
-                    enabled = !isExporting,
-                    onClick = { showEndPicker = true }
-                )
-
+        ) {
+            SettingsValueRow(
+                icon = MI.Filled.DateRange, title = "Start", value = startDate.format(dateFmt),
+                enabled = !isExporting, onClick = { showStartPicker = true }
+            )
+            SettingsRowDivider()
+            SettingsValueRow(
+                icon = MI.Filled.DateRange, title = "End", value = endDate.format(dateFmt),
+                enabled = !isExporting, onClick = { showEndPicker = true }
+            )
+            SettingsRowDivider(indented = false)
+            SettingsContentRow {
                 val progress = hydrateProgress
                 if (progress != null) {
                     val (done, total) = progress
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LinearProgressIndicator(
-                            progress = { if (total <= 0) 0f else done.toFloat() / total },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = LocalAccent.current
-                        )
-                        Text(
-                            "Fetching $done/$total months from the cloud…",
-                            style = DaybookText.Caption,
-                            color = DaybookColors.TextMuted
-                        )
-                    }
+                    LinearProgressIndicator(
+                        progress = { if (total <= 0) 0f else done.toFloat() / total },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = LocalAccent.current
+                    )
+                    Text(
+                        "Fetching $done/$total months from the cloud…",
+                        style = DaybookText.Caption,
+                        color = DaybookColors.TextMuted,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
+                    )
                 }
-
-                val rangeValid = !startDate.isAfter(endDate)
                 PrimaryButton(
                     text = if (isExporting) "Exporting…" else "Export range",
                     onClick = { viewModel.exportRange(startDate, endDate) },
                     enabled = !isExporting && rangeValid,
                     loading = isExporting
                 )
-                // B5a (§7.5.1) — same picked range, a separately filtered/filenamed "Beast Mode"
-                // file (workout + health data, no habits/intake). Beast Mode's own import button
-                // lives in Beast Mode Settings, not here (§7.5.1's placement asymmetry).
+                Spacer(Modifier.height(Spacing.sm))
+                // B5a (§7.5.1) — same range, a separately filtered "Beast Mode" file (workout + health
+                // data, no habits/intake). Beast's own import lives in Beast Mode Settings.
                 GhostButton(
                     text = if (isExporting) "Exporting…" else "Export Beast Mode data",
                     onClick = { viewModel.exportBeastModeRange(startDate, endDate) },
@@ -1272,90 +919,79 @@ fun DataSettingsScreen(
                     Text(
                         "The start date must be on or before the end date.",
                         style = DaybookText.Caption,
-                        color = DaybookColors.Warning
+                        color = DaybookColors.Warning,
+                        modifier = Modifier.padding(top = 8.dp)
                     )
                 }
-
-                // v0.5.3 Phase 5 (§5.15) — a fixed-height result slot so feedback doesn't shift layout.
-                // A8 (§3.9.9): extended with the "Imported " success prefix and the S3 neutral
-                // (TextMuted) case — re-importing an already-imported file is not a failure.
-                Box(Modifier.fillMaxWidth().heightIn(min = 36.dp)) {
-                    val msg = importResult ?: exportResult
-                    if (msg != null) {
-                        val neutral = msg.startsWith("Nothing new to import")
-                        // Hevy import — a "⚠" marker means some exercise names weren't in the
-                        // catalog and got auto-created as custom (see `HevyImporter.summarise`).
-                        // Still a successful import, just worth flagging distinctly from a plain
-                        // "Imported" success line.
-                        val warning = msg.contains("⚠")
-                        val ok = msg.startsWith("Exported ") || msg.startsWith("Import successful") ||
-                            msg.startsWith("Imported ")
-                        Text(
-                            msg,
-                            style = DaybookText.Caption,
-                            color = when {
-                                neutral -> DaybookColors.TextMuted
-                                warning -> DaybookColors.Warning
-                                ok -> DaybookColors.Success
-                                else -> DaybookColors.Danger
-                            }
-                        )
-                    }
-                }
             }
         }
+        // Result line: extended with the "Imported " success prefix and the neutral case
+        // (re-importing an already-imported file is not a failure).
+        val msg = importResult ?: exportResult
+        if (msg != null) {
+            val neutral = msg.startsWith("Nothing new to import")
+            val warning = msg.contains("⚠")
+            val ok = msg.startsWith("Exported ") || msg.startsWith("Import successful") ||
+                msg.startsWith("Imported ")
+            SettingsNote(
+                msg,
+                color = when {
+                    neutral -> DaybookColors.TextMuted
+                    warning -> DaybookColors.Warning
+                    ok -> DaybookColors.Success
+                    else -> DaybookColors.Danger
+                },
+                modifier = Modifier.padding(bottom = Spacing.lg)
+            )
+        }
 
-        Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader(
+        SettingsSection(
             "Restore & share",
             subtitle = "Your data stays on this device. Import a JSON backup, or share your latest export."
-        )
-        FormGroup(title = null) {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.listGap)) {
-                GhostButton(
-                    // B5a (§7.5.1) — relabelled now that a second import (Beast Mode, in Beast
-                    // Mode Settings) exists elsewhere. Behaviour unchanged: still accepts an old
-                    // unsplit full export, rejects only a Beast Mode file.
-                    text = if (isImporting) "Importing…" else "Import Daybook JSON",
-                    onClick = { confirmImport = true },
-                    enabled = !isImporting,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                GhostButton(
-                    text = "Share backup…",
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = {
-                        viewModel.shareLatestExport(
-                            onNoFile = {},
-                            onShare = { uri ->
-                                val send = Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/json"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                context.startActivity(Intent.createChooser(send, "Share backup"))
+        ) {
+            SettingsNavRow(
+                icon = DaybookIcons.Backup,
+                // B5a (§7.5.1) — a second import (Beast Mode) exists in Beast Mode Settings.
+                // Still accepts an old unsplit full export; rejects only a Beast Mode file.
+                title = if (isImporting) "Importing…" else "Import Daybook JSON",
+                subtitle = "Replaces everything on this phone with the backup.",
+                enabled = !isImporting,
+                onClick = { confirmImport = true }
+            )
+            SettingsRowDivider()
+            SettingsNavRow(
+                icon = MI.Filled.Share,
+                title = "Share backup…",
+                subtitle = "Send your latest export to another app.",
+                onClick = {
+                    viewModel.shareLatestExport(
+                        onNoFile = {},
+                        onShare = { uri ->
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/json"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
-                        )
-                    }
-                )
-            }
+                            context.startActivity(Intent.createChooser(send, "Share backup"))
+                        }
+                    )
+                }
+            )
         }
 
-        // A8 (§3.9.1) — a separate group so it reads as its own import source, not a JSON option.
-        Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader("Import from another app")
-        FormGroup(title = null) {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                GhostButton(
-                    text = if (isImporting) "Importing…" else "Import from Hevy (CSV)",
-                    onClick = { confirmHevyImport = true },
-                    enabled = !isImporting,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                // Item 1 (BEAST_MODE_ROUND_2026-09-16_PLAN.md, step D) — offered once, right after
-                // a successful import that auto-created custom exercises; declining is fine, item
-                // 2's "missing details" popup catches it later on Beast Mode's Routines landing.
-                if (newHevyExerciseIds.isNotEmpty()) {
+        // A8 (§3.9.1) — its own group so it reads as an import source, not a JSON option.
+        SettingsSection("Import from another app") {
+            SettingsNavRow(
+                icon = DaybookIcons.ImportExport,
+                title = if (isImporting) "Importing…" else "Import from Hevy (CSV)",
+                subtitle = "Adds your Hevy workouts; nothing existing is changed.",
+                enabled = !isImporting,
+                onClick = { confirmHevyImport = true }
+            )
+            // Offered once, right after a successful import that auto-created custom exercises.
+            if (newHevyExerciseIds.isNotEmpty()) {
+                SettingsRowDivider(indented = false)
+                SettingsContentRow {
                     PrimaryButton(
                         text = "Add details for ${newHevyExerciseIds.size} new " +
                             (if (newHevyExerciseIds.size == 1) "exercise" else "exercises"),
@@ -1371,56 +1007,18 @@ fun DataSettingsScreen(
     }
 }
 
-/** v0.5.3 Phase 6 (D2) — a labelled row whose trailing control opens a date picker. Mirrors the
- *  "Check-in time" row in Notifications settings. */
-@Composable
-private fun DateFieldRow(
-    label: String,
-    value: String,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = DaybookColors.TextPrimary,
-            modifier = Modifier.weight(1f)
-        )
-        Box(Modifier.weight(1f)) {
-            GhostButton(
-                text = value,
-                onClick = onClick,
-                enabled = enabled,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-    }
-}
-
 /* ------------------------------------------------------------------------- */
 
+/** Permission status row: "Allowed" in green, or a tappable "Fix" call to action. */
 @Composable
-private fun PermissionRow(label: String, granted: Boolean, onFix: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge, color = DaybookColors.TextPrimary)
-            // v0.5.3 Phase 5 (§5.14) — the status line uses the app-wide Metadata (labelSmall) slot.
-            Text(
-                if (granted) "Allowed" else "Not allowed",
-                style = DaybookText.Metadata,
-                color = if (granted) DaybookColors.Success else DaybookColors.Warning
-            )
-        }
-        if (!granted) {
-            Spacer(Modifier.width(12.dp))
-            // v0.5.3 Phase 5 (§5.14) — a compact PrimaryButton (width-constrained by the Box), not
-            // a bespoke accent pill (which was a 3rd button shape).
-            Box(Modifier.width(84.dp)) {
-                PrimaryButton(text = "Fix", onClick = onFix)
-            }
-        }
-    }
+private fun PermissionRow(icon: ImageVector, label: String, granted: Boolean, onFix: () -> Unit) {
+    SettingsValueRow(
+        icon = icon,
+        title = label,
+        value = if (granted) "Allowed" else "Fix",
+        valueColor = if (granted) DaybookColors.Success else DaybookColors.Warning,
+        onClick = if (granted) null else onFix
+    )
 }
 
 enum class NotifFixAction { REQUEST, OPEN_SETTINGS }

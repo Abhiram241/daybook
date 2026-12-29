@@ -187,3 +187,7 @@ private fun StyleGround.toScheme(s: Signals) = DaybookColorScheme(
 
 fun darkSchemeFor(style: DarkStyle): DaybookColorScheme = style.ground.toScheme(DarkSignals)
 fun lightSchemeFor(style: LightStyle): DaybookColorScheme = style.ground.toScheme(LightSignals)
+
+// Theme redesign: signals are shared per-mode constants for every theme (plan §3).
+internal fun darkSignals(): Signals = DarkSignals
+internal fun lightSignals(): Signals = LightSignals

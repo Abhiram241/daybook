@@ -6,20 +6,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * v0.5.5 — [habitFormSaveEnabled]: INDIVIDUAL needs a title AND ≥1 reminder time; BATCH and
- * STREAK ("Ongoing") need only a non-blank title. Journal-as-habit round: JOURNAL schedules
- * exactly like INDIVIDUAL (B4), so it needs ≥1 reminder time too.
+ * [habitFormSaveEnabled]: habits optional-time round (plan §8) — every type needs only a
+ * non-blank title; INDIVIDUAL / JOURNAL with no time save as untimed ("All day").
  */
 class HabitFormSaveEnabledTest {
 
-    @Test fun individual_needsTitleAndTime() {
-        assertFalse(habitFormSaveEnabled("Drink water", HabitType.INDIVIDUAL, timeCount = 0))
+    @Test fun individual_timeOptional() {
+        assertTrue(habitFormSaveEnabled("Drink water", HabitType.INDIVIDUAL, timeCount = 0))
         assertTrue(habitFormSaveEnabled("Drink water", HabitType.INDIVIDUAL, timeCount = 1))
     }
 
-    @Test fun journal_needsTitleAndTime() {
-        assertFalse(habitFormSaveEnabled("Evening reflection", HabitType.JOURNAL, timeCount = 0))
+    @Test fun journal_timeOptional() {
+        assertTrue(habitFormSaveEnabled("Evening reflection", HabitType.JOURNAL, timeCount = 0))
         assertTrue(habitFormSaveEnabled("Evening reflection", HabitType.JOURNAL, timeCount = 1))
+    }
+
+    @Test fun isUntimed_onlyIndividualAndJournalWithNoTimes() {
+        assertTrue(habitFormIsUntimed(HabitType.INDIVIDUAL, 0))
+        assertTrue(habitFormIsUntimed(HabitType.JOURNAL, 0))
+        assertFalse(habitFormIsUntimed(HabitType.INDIVIDUAL, 1))
+        assertFalse(habitFormIsUntimed(HabitType.JOURNAL, 2))
+        assertFalse(habitFormIsUntimed(HabitType.BATCH, 0))
+        assertFalse(habitFormIsUntimed(HabitType.STREAK, 0))
+    }
+
+    @Test fun nextReminderPreview_noneWhenNoTimes() {
+        org.junit.Assert.assertNull(nextReminderPreviewText(0, "Today at 9:00 AM"))
+        org.junit.Assert.assertNull(nextReminderPreviewText(1, ""))
+        org.junit.Assert.assertEquals("Today at 9:00 AM", nextReminderPreviewText(1, "Today at 9:00 AM"))
     }
 
     @Test fun batch_needsOnlyTitle() {

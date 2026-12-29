@@ -1,5 +1,6 @@
 package com.daybook.app.ui.account
 
+import com.daybook.app.ui.theme.themedScreenBg
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -60,7 +61,7 @@ fun SignInGateScreen(vm: AccountViewModel = hiltViewModel()) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(DaybookColors.Bg)
+            .themedScreenBg()
             .statusBarsPadding()
     ) {
         // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 2 — wave-hero redesign, adapted 2026-09-05 to match

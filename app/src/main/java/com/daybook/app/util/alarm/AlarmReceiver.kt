@@ -163,6 +163,13 @@ class AlarmReceiver : BroadcastReceiver() {
             return
         }
 
+        // Habits optional-time round (plan §8): an untimed ("All day") habit never notifies. Covers a
+        // stale alarm, a boot re-arm or a refire chain left over from before the time was removed.
+        if (com.daybook.app.data.habitIsEffectivelyUntimed(habit.type, habit.isUntimed)) {
+            Log.i(TAG, "fireHabit: $occurrenceId belongs to an untimed habit — posting nothing")
+            return
+        }
+
         // UX overhaul item 3 — a BATCH habit is surfaced ONLY by the single consolidated check-in
         // notification (fireBatch → showBatchHabitNotification). Its per-item occurrences must not
         // post their own notification — that was the duplicate. Return before the post, the SHOWN

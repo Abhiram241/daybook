@@ -1,5 +1,6 @@
 package com.daybook.app.ui.foodmed
 
+import com.daybook.app.data.hydration.excludingHydration
 import com.daybook.app.util.safeLaunch
 
 import androidx.lifecycle.ViewModel
@@ -101,11 +102,13 @@ class FoodMedViewModel @Inject constructor(
     /** Hoisted once so the tasks query isn't re-run every time the filter changes (REV-19). */
     private val activeTasks: StateFlow<List<FoodMedTask>> =
         foodMedRepository.observeActiveTasks()
+            .map { it.excludingHydration() } // plan §7.2.2: hydration lives on Beast Mode now
             .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** All tasks incl. archived — only *used* when "Show archived" is on (the query is cheap and idle otherwise). */
     private val allTasks: StateFlow<List<FoodMedTask>> =
         foodMedRepository.observeAllTasks()
+            .map { it.excludingHydration() }
             .stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /**

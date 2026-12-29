@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import com.daybook.app.ui.components.staggeredEnter
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -39,6 +40,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -65,20 +70,20 @@ import com.daybook.app.data.workout.formatVolume
 import com.daybook.app.ui.components.BottomSheetMenu
 import com.daybook.app.ui.components.CircleIconButton
 import com.daybook.app.ui.components.DaybookAlertDialog
-import com.daybook.app.ui.components.DaybookChip
+import com.daybook.app.ui.workout.BeastChip
 import com.daybook.app.ui.components.DaybookTextField
 import com.daybook.app.ui.components.EmptyState
 import com.daybook.app.ui.components.ScreenHeader
 import com.daybook.app.ui.components.SectionHeader
 import com.daybook.app.ui.components.SheetAction
-import com.daybook.app.ui.components.SoftCard
+import com.daybook.app.ui.workout.beast.BeastCard
 import com.daybook.app.ui.components.SortOption
 import com.daybook.app.ui.components.SortSheet
 import com.daybook.app.ui.components.UndoSnack
 import com.daybook.app.ui.components.clickableImpl
 import com.daybook.app.ui.icons.DaybookIcons
 import com.daybook.app.ui.theme.AppShapes
-import com.daybook.app.ui.theme.CardTints
+import com.daybook.app.ui.workout.beast.BeastTints
 import com.daybook.app.ui.theme.DaybookColors
 import com.daybook.app.ui.theme.DaybookText
 import com.daybook.app.ui.theme.LocalAccent
@@ -140,25 +145,20 @@ fun WorkoutHistoryScreen(
 
     Box(Modifier.fillMaxSize().background(BeastPalette.groundBrush())) {
         Column(Modifier.fillMaxSize()) {
-            ScreenHeader(
+            BeastScreenHero(
                 title = "History",
-                subtitle = if (stretchRunCount > 0) "${sessions.size} workouts · $stretchRunCount stretch runs" else "${sessions.size} workouts",
-                actions = {
-                    // UI fix (AUDIT_2026-09-20.md §3) — History had no settings entry point at all.
-                    // Same Tonal/Lg style as the Health tab's gear (added alongside its existing
-                    // filter button) so the two Beast Mode header buttons match.
-                    CircleIconButton(
-                        icon = Icons.Filled.Settings,
-                        contentDescription = "Beast Mode settings",
-                        onClick = onOpenWorkoutSettings,
-                        style = com.daybook.app.ui.components.CircleStyle.Tonal,
-                        size = com.daybook.app.ui.theme.IconButtonSize.Lg.dp
-                    )
+                eyebrow = "Your log",
+                stats = listOf(sessions.size.toString() to "Workouts", stretchRunCount.toString() to "Stretch runs"),
+                actions = { on ->
+                    com.daybook.app.ui.workout.beast.BeastSettingsButton(onClick = onOpenWorkoutSettings, onHero = on)
                 }
             )
-            if (sessions.isEmpty() && stretchRunCount == 0) {
-                EmptyState(
-                    icon = workoutIcon,
+            val firstLoad = com.daybook.app.ui.workout.beast.rememberFirstLoad(sessions.isEmpty() && stretchRunCount == 0)
+            if (firstLoad) {
+                com.daybook.app.ui.workout.beast.BeastSkeletonList(rows = 5, tiles = true)
+            } else if (sessions.isEmpty() && stretchRunCount == 0) {
+                BeastEmptyState(
+                    icon = com.daybook.app.ui.icons.ModeIcons.Dumbbell.bold,
                     title = "No workouts yet",
                     body = "Start a workout to log your first session, or bring your history over from Hevy — " +
                         "that's in Beast Mode settings (the gear on Routines).",
@@ -183,8 +183,8 @@ fun WorkoutHistoryScreen(
                     onSetGroupingMode = { viewModel.setGroupingMode(it) }
                 )
                 if (sections.isEmpty() && !(showStretches && stretchSections.isNotEmpty())) {
-                    EmptyState(
-                        icon = DaybookIcons.Category,
+                    BeastEmptyState(
+                        icon = com.daybook.app.ui.icons.ModeIcons.Search.bold,
                         title = "No matching workouts",
                         body = when {
                             selectedExercise != null && selectedMuscleGroupFilter != null ->
@@ -206,12 +206,12 @@ fun WorkoutHistoryScreen(
                         } else sections.map { it.first }
                         labels.forEach { label ->
                             val rows = workoutByLabel[label].orEmpty()
-                            item(key = "hdr-$label") { SectionHeader(label) }
+                            item(key = "hdr-$label") { com.daybook.app.ui.workout.beast.BeastSectionLabel(label, Modifier.padding(horizontal = Spacing.screenH)) }
                             items(stretchByLabel[label].orEmpty(), key = { "stretch-${it.id}" }, contentType = { "stretch" }) { run ->
                                 StretchRunRow(run, onClick = { stretchDetail = run }, onOverflow = { stretchOverflow = run })
                             }
                             items(rows, key = { it.session.id }, contentType = { "session" }) { row ->
-                                SessionRow(
+                                Box(Modifier.animateItem().staggeredEnter(0)) { SessionRow(
                                     row = row,
                                     weightUnit = weightUnit,
                                     // Item 2/6 (LOCKED) — Bolt for a no-routine/instant session's
@@ -222,7 +222,7 @@ fun WorkoutHistoryScreen(
                                         else onOpenDetail(row.session.id)
                                     },
                                     onOverflow = { overflowFor = row.session }
-                                )
+                                ) }
                             }
                         }
                         item { Spacer(Modifier.height(4.dp)) }
@@ -351,19 +351,19 @@ private fun HistoryFilterBar(
             .padding(horizontal = Spacing.screenH, vertical = Spacing.sm),
         horizontalArrangement = Arrangement.spacedBy(Spacing.chipGap)
     ) {
-        DaybookChip(
+        BeastChip(
             label = selectedMuscleGroup?.let { "${MuscleGroupLabels[it].orEmpty()} ▾" } ?: "Muscle ▾",
             selected = selectedMuscleGroup != null,
             onClick = { if (selectedMuscleGroup != null) onClearMuscleGroup() else onOpenMuscleGroupSheet() },
             modifier = Modifier.weight(1f)
         )
-        DaybookChip(
+        BeastChip(
             label = selectedExercise?.let { "${it.name} ▾" } ?: "Exercise ▾",
             selected = selectedExercise != null,
             onClick = { if (selectedExercise != null) onClearExercise() else onOpenExerciseSheet() },
             modifier = Modifier.weight(1f)
         )
-        DaybookChip(
+        BeastChip(
             label = if (groupingMode == HistoryGroupingMode.DATE) "Date ▾" else "Muscle ▾",
             selected = false,
             onClick = {
@@ -412,7 +412,7 @@ private fun ExerciseFilterSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = DaybookColors.Surface,
+        containerColor = com.daybook.app.ui.theme.DaybookColors.SurfaceElevated,
         shape = AppShapes.sheet
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
@@ -457,8 +457,8 @@ private fun StretchRunRow(
     onClick: () -> Unit,
     onOverflow: () -> Unit
 ) {
-    val tint = CardTints.Neutral
-    SoftCard(tint = tint, onClick = onClick, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+    val tint = BeastTints.Neutral
+    com.daybook.app.ui.workout.beast.BeastAccentCard(hue = tint.accent, onClick = onClick, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.weight(1f)) {
                 Text(
@@ -501,8 +501,8 @@ private fun SessionRow(
     val isActive = session.status == "ACTIVE"
     // §4.5 — tinted card instead of Neutral, keyed off the session's first exercise's muscle
     // group (falls back to Neutral for an active/instant session with no thumbnail resolved yet).
-    val tint = row.thumbnail?.primaryMuscle?.let { muscleTint(it) } ?: CardTints.Neutral
-    SoftCard(tint = tint, onClick = onClick, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+    val tint = row.thumbnail?.primaryMuscle?.let { muscleTint(it) } ?: BeastTints.Neutral
+    com.daybook.app.ui.workout.beast.BeastAccentCard(hue = tint.accent, onClick = onClick, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
         // Bug fix (scaling) — this Row used to center the 44dp thumbnail against the whole text
         // column, so once that column grew past two lines (volume line, and now the muscle-group
         // chart below) the thumbnail read as small and adrift in the middle of a much taller
@@ -526,7 +526,7 @@ private fun SessionRow(
                 Text(
                     if (isActive) "Workout in progress" else (session.title ?: session.localDate),
                     style = DaybookText.CardTitle,
-                    color = if (isActive) LocalAccent.current else tint.onFill,
+                    color = if (isActive) com.daybook.app.ui.workout.beast.beastAccentInk() else tint.onFill,
                     maxLines = 1
                 )
                 if (isActive) {
@@ -540,7 +540,7 @@ private fun SessionRow(
                             // gets the bold-number treatment; sets/exercises stay a plain caption.
                             Text(
                                 formatVolume(agg.totalVolumeKg.toFloat(), weightUnit),
-                                style = BeastText.TileNumber, color = tint.onFill
+                                style = BeastText.TileNumber.copy(fontSize = androidx.compose.ui.unit.TextUnit(26f, androidx.compose.ui.unit.TextUnitType.Sp)), color = tint.accent
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
@@ -585,27 +585,31 @@ fun SessionPhotoStrip(photos: List<WorkoutSessionPhoto>) {
     val context = LocalContext.current
     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.chipGap)) {
         photos.forEachIndexed { index, photo ->
-            val interaction = remember { MutableInteractionSource() }
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(AppShapes.tile)
-                    .background(DaybookColors.SurfaceElevated)
-                    .clickableImpl(interaction) { viewerStartIndex = index }
-            ) {
-                AsyncImage(
-                    model = remember(photo.filePath) {
-                        ImageRequest.Builder(context)
-                            .data(File(photo.filePath))
-                            .diskCachePolicy(CachePolicy.DISABLED)
-                            .memoryCacheKey(photo.filePath)
-                            .crossfade(true)
-                            .build()
-                    },
-                    contentDescription = "Workout photo",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+            var failed by remember(photo.filePath) { mutableStateOf(false) }
+            if (!failed) {
+                val interaction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(AppShapes.tile)
+                        .background(DaybookColors.SurfaceElevated)
+                        .clickableImpl(interaction) { viewerStartIndex = index }
+                ) {
+                    AsyncImage(
+                        model = remember(photo.filePath) {
+                            ImageRequest.Builder(context)
+                                .data(File(photo.filePath))
+                                .diskCachePolicy(CachePolicy.DISABLED)
+                                .memoryCacheKey(photo.filePath)
+                                .crossfade(true)
+                                .build()
+                        },
+                        contentDescription = "Workout photo",
+                        contentScale = ContentScale.Crop,
+                        onError = { failed = true },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
     }
@@ -630,10 +634,32 @@ fun PhotoViewerDialog(
     ) {
         val pagerState = rememberPagerState(initialPage = startIndex, pageCount = { photos.size })
         Box(Modifier.fillMaxSize().background(BeastPalette.ground())) {
-            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
-                val interaction = remember { MutableInteractionSource() }
+            var zoomed by remember { mutableStateOf(false) }
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = !zoomed,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                var scale by remember { mutableStateOf(1f) }
+                var offset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                LaunchedEffect(scale) { zoomed = scale > 1.01f }
                 Box(
-                    Modifier.fillMaxSize().clickableImpl(interaction, onDismiss),
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTapGestures(
+                                onTap = { onDismiss() },
+                                onDoubleTap = {
+                                    if (scale > 1.01f) { scale = 1f; offset = androidx.compose.ui.geometry.Offset.Zero } else scale = 2.5f
+                                }
+                            )
+                        }
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                scale = (scale * zoom).coerceIn(1f, 5f)
+                                offset = if (scale <= 1.01f) androidx.compose.ui.geometry.Offset.Zero else offset + pan
+                            }
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     AsyncImage(
@@ -646,7 +672,9 @@ fun PhotoViewerDialog(
                         },
                         contentDescription = "Workout photo",
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y }
                     )
                 }
             }

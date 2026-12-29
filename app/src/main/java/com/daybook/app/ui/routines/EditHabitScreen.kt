@@ -1,5 +1,6 @@
 package com.daybook.app.ui.routines
 
+import com.daybook.app.ui.theme.themedScreenBg
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,7 +36,7 @@ fun EditHabitScreen(
                 state.iconKey = it.iconKey
                 state.tintName = it.colorTag.name
                 state.type = it.type
-                state.times.clear(); state.times.addAll(DateTimeUtils.jsonToTimes(it.timesJson))
+                state.times.clear(); state.times.addAll(DateTimeUtils.jsonToTimes(it.timesJson))  // untimed => empty timesJson => empty list
                 state.activeDays.clear(); state.activeDays.addAll(DateTimeUtils.jsonToDays(it.activeDaysJson))
                 state.snooze = it.snoozeIntervalMinutes
                 state.promptMessage = it.promptMessage.orEmpty()
@@ -55,7 +56,7 @@ fun EditHabitScreen(
     // v0.5.3 Phase 4 (§4.9 / backlog #7) — show the header + a loading spinner while the VM
     // hydrates, instead of flashing a blank screen.
     if (!initialized) {
-        Column(Modifier.fillMaxSize().background(DaybookColors.Bg)) {
+        Column(Modifier.fillMaxSize().themedScreenBg()) {
             BackHeader(title = "Edit habit", onBack = onNavigateBack)
             FormLoadingState(Modifier.weight(1f))
         }

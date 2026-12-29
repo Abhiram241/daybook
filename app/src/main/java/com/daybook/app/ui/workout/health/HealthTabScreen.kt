@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.lazy.LazyColumn
+import com.daybook.app.ui.components.staggeredEnter
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -51,12 +52,12 @@ import com.daybook.app.ui.components.GhostButton
 import com.daybook.app.ui.components.ScreenHeader
 import com.daybook.app.ui.components.SegmentSpec
 import com.daybook.app.ui.components.SegmentedControl
-import com.daybook.app.ui.components.SoftCard
+import com.daybook.app.ui.workout.beast.BeastCard
 import com.daybook.app.ui.components.UndoSnack
 import com.daybook.app.ui.components.WeekStrip
 import com.daybook.app.ui.icons.DaybookIcons
 import com.daybook.app.ui.theme.CardTint
-import com.daybook.app.ui.theme.CardTints
+import com.daybook.app.ui.workout.beast.BeastTints
 import com.daybook.app.ui.theme.DaybookColors
 import com.daybook.app.ui.theme.DaybookText
 import com.daybook.app.ui.theme.LocalAccent
@@ -89,9 +90,26 @@ private fun formatHealthRangeSubtitle(start: LocalDate, end: LocalDate): String 
 fun HealthTabScreen(
     contentPadding: PaddingValues,
     onOpenSettings: () -> Unit,
-    viewModel: HealthTabViewModel = hiltViewModel()
+    // Hydration notification tap: the occurrence id ("" = none) opens the log dialog on arrival.
+    hydrationDeepLink: String? = null,
+    onHydrationDeepLinkConsumed: () -> Unit = {},
+    viewModel: HealthTabViewModel = hiltViewModel(),
+    hydrationVm: HydrationCardViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val hydrationMl by hydrationVm.hydrationTodayMl.collectAsStateWithLifecycle()
+    val hydrationGoal by hydrationVm.hydrationGoalMl.collectAsStateWithLifecycle()
+    val hydrationUnit by hydrationVm.hydrationUnit.collectAsStateWithLifecycle()
+    var hydrationDialogDate by remember { mutableStateOf<java.time.LocalDate?>(null) }
+    var hydrationDialogOcc by remember { mutableStateOf<String?>(null) }
+    var showHydrationDayPicker by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(hydrationDeepLink) {
+        if (hydrationDeepLink != null) {
+            hydrationDialogDate = java.time.LocalDate.now()
+            hydrationDialogOcc = hydrationDeepLink.takeIf { it.isNotEmpty() }
+            onHydrationDeepLinkConsumed()
+        }
+    }
     var showRangeSheet by remember { mutableStateOf(false) }
     var showCustomStart by remember { mutableStateOf(false) }
     var showCustomEnd by remember { mutableStateOf(false) }
@@ -110,49 +128,39 @@ fun HealthTabScreen(
 
     Box(Modifier.fillMaxSize().background(BeastPalette.groundBrush())) {
         Column(Modifier.fillMaxSize()) {
-            ScreenHeader(
+            com.daybook.app.ui.workout.BeastScreenHero(
                 title = "Health",
+                eyebrow = if (state.mode == HealthTabMode.DAY) "Today's body" else "Trends",
                 subtitle = if (state.mode == HealthTabMode.DAY) {
                     state.selectedDate.format(DateTimeFormatter.ofPattern("EEEE, d MMM"))
                 } else {
                     formatHealthRangeSubtitle(state.range.start, state.range.end)
                 },
-                actions = {
-                    // UI fix (AUDIT_2026-09-20.md §3) — Health had a filter button but no settings
-                    // entry point. Same Tonal/Lg style as the filter button beside it, which keeps
-                    // its existing badge behaviour untouched.
-                    com.daybook.app.ui.components.CircleIconButton(
-                        icon = Icons.Filled.Settings,
-                        contentDescription = "Beast Mode settings",
-                        onClick = onOpenSettings,
-                        style = com.daybook.app.ui.components.CircleStyle.Tonal,
-                        size = com.daybook.app.ui.theme.IconButtonSize.Lg.dp
-                    )
-                    Spacer(Modifier.width(8.dp))
+                actions = { on ->
                     Box {
-                        com.daybook.app.ui.components.CircleIconButton(
+                        com.daybook.app.ui.workout.beast.BeastHeroIconButton(
                             icon = DaybookIcons.FilterList,
                             contentDescription = "Choose cards to show",
-                            onClick = viewModel::openCardVisibilitySheet,
-                            style = com.daybook.app.ui.components.CircleStyle.Tonal,
-                            size = com.daybook.app.ui.theme.IconButtonSize.Lg.dp
+                            onClick = viewModel::openCardVisibilitySheet, onHero = on
                         )
                         if (state.hiddenCards.isNotEmpty()) {
                             Box(
                                 Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(2.dp)
-                                    .size(9.dp)
+                                    .size(10.dp)
                                     .clip(CircleShape)
-                                    .background(LocalAccent.current)
+                                    .background(on)
                             )
                         }
                     }
+                    com.daybook.app.ui.workout.beast.BeastSettingsButton(onClick = onOpenSettings, onHero = on)
                 }
             )
+            Spacer(Modifier.height(14.dp))
             Column(Modifier.padding(horizontal = 20.dp)) {
-                SegmentedControl(
-                    options = listOf(SegmentSpec("DAY", "Day"), SegmentSpec("RANGE", "Range")),
+                com.daybook.app.ui.workout.beast.BeastChipBar(
+                    options = listOf("DAY" to "Day", "RANGE" to "Range"),
                     selectedKey = if (state.mode == HealthTabMode.DAY) "DAY" else "RANGE",
                     onSelect = { key -> viewModel.setMode(if (key == "RANGE") HealthTabMode.AGGREGATE else HealthTabMode.DAY) }
                 )
@@ -160,20 +168,20 @@ fun HealthTabScreen(
             Spacer(Modifier.height(8.dp))
 
             when (val ladder = state.ladder) {
-                HealthLadderState.Unavailable -> EmptyState(
-                    icon = DaybookIcons.Heart,
+                HealthLadderState.Unavailable -> com.daybook.app.ui.workout.BeastEmptyState(
+                    icon = com.daybook.app.ui.icons.ModeIcons.HeartPulse.bold,
                     title = "Health Connect isn't available on this phone.",
                     modifier = Modifier.padding(horizontal = 20.dp)
                 )
-                HealthLadderState.UpdateRequired -> EmptyState(
-                    icon = DaybookIcons.Heart,
+                HealthLadderState.UpdateRequired -> com.daybook.app.ui.workout.BeastEmptyState(
+                    icon = com.daybook.app.ui.icons.ModeIcons.HeartPulse.bold,
                     title = "Health Connect needs updating before Daybook can read your health data.",
                     modifier = Modifier.padding(horizontal = 20.dp),
                     actionLabel = "Open Settings",
                     onAction = onOpenSettings
                 )
-                HealthLadderState.NotConnected -> EmptyState(
-                    icon = DaybookIcons.Heart,
+                HealthLadderState.NotConnected -> com.daybook.app.ui.workout.BeastEmptyState(
+                    icon = com.daybook.app.ui.icons.ModeIcons.HeartPulse.bold,
                     title = "Connect Health Connect",
                     body = "Daybook reads what you share here. The only thing it writes back is your Hydration habit's water amount, if you turn that on.",
                     modifier = Modifier.padding(horizontal = 20.dp),
@@ -288,7 +296,19 @@ fun HealthTabScreen(
                             onOpenDetail = { detailKind = it },
                             onOpenSessionDetail = { detailSession = it },
                             onOpenSessionGroupDetail = { detailSessionGroup = it },
-                            contentPadding = contentPadding
+                            contentPadding = contentPadding,
+                            hydrationCard = {
+                                val unitLabel = if (hydrationUnit == com.daybook.app.data.hydration.HydrationUnits.L) "L" else "ml"
+                                com.daybook.app.ui.workout.beast.BeastHydrationRow(
+                                    progress = com.daybook.app.ui.components.ringFraction(hydrationMl, hydrationGoal),
+                                    valueText = com.daybook.app.data.hydration.HydrationUnits.inputValue(hydrationMl, hydrationUnit),
+                                    goalText = com.daybook.app.data.hydration.HydrationUnits.inputValue(hydrationGoal, hydrationUnit),
+                                    unitText = unitLabel,
+                                    onLog = { hydrationDialogDate = java.time.LocalDate.now(); hydrationDialogOcc = null },
+                                    onOtherDay = { showHydrationDayPicker = true },
+                                    modifier = Modifier.padding(horizontal = 20.dp)
+                                )
+                            }
                         )
                     }
                 }
@@ -299,6 +319,38 @@ fun HealthTabScreen(
         // manual refresh, not a persistent caption; goes away on its own like every other
         // `UndoSnack` in the app.
         UndoSnack(token = state.refreshToastToken, text = state.refreshToastMessage)
+        val hydMsg by hydrationVm.message.collectAsStateWithLifecycle()
+        val hydTok by hydrationVm.token.collectAsStateWithLifecycle()
+        UndoSnack(token = hydTok, text = hydMsg ?: "")
+    }
+
+    if (showHydrationDayPicker) {
+        com.daybook.app.ui.DaybookDatePickerDialog(
+            initial = java.time.LocalDate.now(),
+            maxDate = java.time.LocalDate.now(),
+            onDismiss = { showHydrationDayPicker = false },
+            onConfirm = { picked ->
+                showHydrationDayPicker = false
+                hydrationDialogDate = picked
+                hydrationDialogOcc = null
+            }
+        )
+    }
+    hydrationDialogDate?.let { day ->
+        val dayFlow = remember(day) { hydrationVm.observeHydrationMl(day) }
+        val dayMl by dayFlow.collectAsStateWithLifecycle(initialValue = 0)
+        com.daybook.app.ui.components.HydrationAmountDialog(
+            unit = hydrationUnit,
+            goalMl = hydrationGoal,
+            currentMl = dayMl,
+            onUnitChange = hydrationVm::setHydrationUnit,
+            onSave = { ml ->
+                hydrationVm.logHydration(day, ml, hydrationUnit, hydrationDialogOcc)
+                hydrationDialogDate = null
+                hydrationDialogOcc = null
+            },
+            onDismiss = { hydrationDialogDate = null; hydrationDialogOcc = null }
+        )
     }
 
     HealthAggregateSheet(
@@ -383,7 +435,8 @@ private fun HealthContent(
     onOpenDetail: (HealthCardKind) -> Unit,
     onOpenSessionDetail: (HealthSession) -> Unit,
     onOpenSessionGroupDetail: (com.daybook.app.data.health.HealthSessionGroup) -> Unit,
-    contentPadding: PaddingValues
+    contentPadding: PaddingValues,
+    hydrationCard: (@Composable () -> Unit)? = null
 ) {
     // User request — "hide parameters I don't want to see": subtract the user's hidden set after
     // the existing has-data gate, so a hidden card never re-appears just because it started
@@ -423,13 +476,13 @@ private fun HealthContent(
     }
 
     val tileCards = buildList {
-        if (HealthCardKind.STEPS in visible) add(HealthCardSpec(HealthCardKind.STEPS, "Activity", DaybookIcons.DirectionsRun, CardTints.Mint, metrics(HealthCardKind.STEPS), rangeSubtitle(HealthCardKind.STEPS)))
-        if (HealthCardKind.CALORIES in visible) add(HealthCardSpec(HealthCardKind.CALORIES, "Calories", DaybookIcons.Flame, CardTints.Peach, metrics(HealthCardKind.CALORIES), rangeSubtitle(HealthCardKind.CALORIES)))
-        if (HealthCardKind.HEART_RATE in visible) add(HealthCardSpec(HealthCardKind.HEART_RATE, "Heart rate", DaybookIcons.Heart, CardTints.Rose, metrics(HealthCardKind.HEART_RATE), rangeSubtitle(HealthCardKind.HEART_RATE)))
-        if (HealthCardKind.SLEEP in visible) add(HealthCardSpec(HealthCardKind.SLEEP, "Sleep", DaybookIcons.Bedtime, CardTints.SlateBlue, metrics(HealthCardKind.SLEEP), rangeSubtitle(HealthCardKind.SLEEP)))
-        if (HealthCardKind.SPO2 in visible) add(HealthCardSpec(HealthCardKind.SPO2, "Oxygen", DaybookIcons.WaterDrop, CardTints.Butter, metrics(HealthCardKind.SPO2), rangeSubtitle(HealthCardKind.SPO2)))
-        if (HealthCardKind.WEIGHT in visible) add(HealthCardSpec(HealthCardKind.WEIGHT, "Weight", DaybookIcons.BarChart, CardTints.Neutral, metrics(HealthCardKind.WEIGHT), rangeSubtitle(HealthCardKind.WEIGHT)))
-        if (HealthCardKind.HYDRATION in visible) add(HealthCardSpec(HealthCardKind.HYDRATION, "Hydration", DaybookIcons.WaterDrop, CardTints.Mint, metrics(HealthCardKind.HYDRATION), rangeSubtitle(HealthCardKind.HYDRATION)))
+        if (HealthCardKind.STEPS in visible) add(HealthCardSpec(HealthCardKind.STEPS, "Activity", DaybookIcons.DirectionsRun, BeastTints.Mint, metrics(HealthCardKind.STEPS), rangeSubtitle(HealthCardKind.STEPS)))
+        if (HealthCardKind.CALORIES in visible) add(HealthCardSpec(HealthCardKind.CALORIES, "Calories", DaybookIcons.Flame, BeastTints.Peach, metrics(HealthCardKind.CALORIES), rangeSubtitle(HealthCardKind.CALORIES)))
+        if (HealthCardKind.HEART_RATE in visible) add(HealthCardSpec(HealthCardKind.HEART_RATE, "Heart rate", DaybookIcons.Heart, BeastTints.Rose, metrics(HealthCardKind.HEART_RATE), rangeSubtitle(HealthCardKind.HEART_RATE)))
+        if (HealthCardKind.SLEEP in visible) add(HealthCardSpec(HealthCardKind.SLEEP, "Sleep", DaybookIcons.Bedtime, BeastTints.SlateBlue, metrics(HealthCardKind.SLEEP), rangeSubtitle(HealthCardKind.SLEEP)))
+        if (HealthCardKind.SPO2 in visible) add(HealthCardSpec(HealthCardKind.SPO2, "Oxygen", DaybookIcons.WaterDrop, BeastTints.Butter, metrics(HealthCardKind.SPO2), rangeSubtitle(HealthCardKind.SPO2)))
+        if (HealthCardKind.WEIGHT in visible) add(HealthCardSpec(HealthCardKind.WEIGHT, "Weight", DaybookIcons.BarChart, BeastTints.Neutral, metrics(HealthCardKind.WEIGHT), rangeSubtitle(HealthCardKind.WEIGHT)))
+        if (HealthCardKind.HYDRATION in visible) add(HealthCardSpec(HealthCardKind.HYDRATION, "Hydration", DaybookIcons.WaterDrop, BeastTints.Mint, metrics(HealthCardKind.HYDRATION), rangeSubtitle(HealthCardKind.HYDRATION)))
     }
     // User request — an odd number of cards used to leave a half-width orphan with an empty slot
     // at the end. Now the FIRST card spans the full row and the rest pair up evenly.
@@ -441,6 +494,7 @@ private fun HealthContent(
     val nutritionVisible = HealthCardKind.NUTRITION in visible
     val sessions = if (state.mode == HealthTabMode.DAY) state.daySessions else state.rangeSessions
 
+    val firstLoad = com.daybook.app.ui.workout.beast.rememberFirstLoad(visible.isEmpty() || (state.mode == HealthTabMode.DAY && state.day == null && state.daySessions.isEmpty()))
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = contentPadding,
@@ -477,10 +531,17 @@ private fun HealthContent(
             }
         }
 
-        if (visible.isEmpty()) {
+        // Hydration logging card (moved here from the Beast landing): today's total, compact.
+        if (state.mode == HealthTabMode.DAY && hydrationCard != null) {
+            item { hydrationCard() }
+        }
+
+        if (visible.isEmpty() && firstLoad) {
+            item { com.daybook.app.ui.workout.beast.BeastSkeletonList(rows = 3, tiles = true) }
+        } else if (visible.isEmpty()) {
             item {
-                EmptyState(
-                    icon = DaybookIcons.Heart,
+                com.daybook.app.ui.workout.BeastEmptyState(
+                    icon = com.daybook.app.ui.icons.ModeIcons.HeartPulse.bold,
                     title = "No data yet",
                     body = "In Mi Fitness, open Profile → Settings → Health Connect and turn on Steps, Sleep, Heart rate and Workouts.",
                     modifier = Modifier.padding(horizontal = 20.dp)
@@ -493,7 +554,7 @@ private fun HealthContent(
         // font scale instead of clipping. A lone (first) card fills the whole row.
         items(tilePairs) { pair ->
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(IntrinsicSize.Min),
+                Modifier.staggeredEnter(tilePairs.indexOf(pair)).fillMaxWidth().padding(horizontal = 20.dp).height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 pair.forEach { spec ->
@@ -560,29 +621,29 @@ private fun NutritionCard(
 ) {
     val calories = metrics.firstOrNull { it.label == "Calories" }
     val macros = metrics.filter { it.label != "Calories" }
-    SoftCard(tint = CardTints.Butter, onClick = onClick, contentPadding = 16.dp, modifier = modifier.fillMaxWidth()) {
+    com.daybook.app.ui.workout.beast.BeastAccentCard(hue = BeastTints.Butter.accent, onClick = onClick, contentPadding = 16.dp, modifier = modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(24.dp).clip(CircleShape).background(CardTints.Butter.accent.copy(alpha = 0.20f)), contentAlignment = Alignment.Center) {
-                Icon(DaybookIcons.Restaurant, contentDescription = null, tint = CardTints.Butter.accent, modifier = Modifier.size(13.dp))
+            Box(Modifier.size(24.dp).clip(CircleShape).background(BeastTints.Butter.accent.copy(alpha = 0.20f)), contentAlignment = Alignment.Center) {
+                Icon(DaybookIcons.Restaurant, contentDescription = null, tint = BeastTints.Butter.accent, modifier = Modifier.size(13.dp))
             }
             Spacer(Modifier.width(8.dp))
             Column {
-                Text("Nutrition", style = DaybookText.CardTitle, color = CardTints.Butter.onFill, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(subtitle, style = DaybookText.Caption, color = CardTints.Butter.onFillMuted)
+                Text("Nutrition", style = DaybookText.CardTitle, color = BeastTints.Butter.onFill, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = DaybookText.Caption, color = BeastTints.Butter.onFillMuted)
             }
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
-                Text(calories?.label ?: "Calories", style = DaybookText.CardSubtitle, color = CardTints.Butter.onFillMuted)
-                Text(calories?.value ?: "–", style = BeastText.BigNumber, color = CardTints.Butter.onFill)
+                Text(calories?.label ?: "Calories", style = DaybookText.CardSubtitle, color = BeastTints.Butter.onFillMuted)
+                Text(calories?.value ?: "–", style = BeastText.BigNumber, color = BeastTints.Butter.onFill)
             }
             macros.forEach { m ->
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(m.label, style = DaybookText.Caption, color = CardTints.Butter.onFillMuted)
+                    Text(m.label, style = DaybookText.Caption, color = BeastTints.Butter.onFillMuted)
                     Row {
-                        Text(m.value, style = BeastText.TileNumber, color = CardTints.Butter.onFill)
-                        m.unit?.let { Text(" $it", style = DaybookText.Caption, color = CardTints.Butter.onFillMuted) }
+                        Text(m.value, style = BeastText.TileNumber, color = BeastTints.Butter.onFill)
+                        m.unit?.let { Text(" $it", style = DaybookText.Caption, color = BeastTints.Butter.onFillMuted) }
                     }
                 }
             }
@@ -592,16 +653,16 @@ private fun NutritionCard(
 
 @Composable
 private fun SessionRow(session: HealthSession, onClick: () -> Unit) {
-    SoftCard(tint = CardTints.Lavender, onClick = onClick, contentPadding = 14.dp, modifier = Modifier.fillMaxWidth()) {
+    com.daybook.app.ui.workout.beast.BeastAccentCard(hue = BeastTints.Lavender.accent, onClick = onClick, contentPadding = 14.dp, modifier = Modifier.fillMaxWidth()) {
         Text(
             session.title?.takeIf { it.isNotBlank() }
                 ?: com.daybook.app.data.health.ExerciseTypeLabels.labelFor(session.exerciseType),
-            style = DaybookText.CardTitle, color = CardTints.Lavender.onFill
+            style = DaybookText.CardTitle, color = BeastTints.Lavender.onFill
         )
         Text(
             formatHealthDuration(session.durationMinutes) +
                 (session.activeCalories?.let { " · " + formatHealthCalories(it) } ?: ""),
-            style = DaybookText.Caption, color = CardTints.Lavender.onFillMuted
+            style = DaybookText.Caption, color = BeastTints.Lavender.onFillMuted
         )
     }
 }
@@ -613,8 +674,8 @@ private fun SessionRow(session: HealthSession, onClick: () -> Unit) {
  *  [SessionRow], so a normal single-session day looks unchanged). */
 @Composable
 private fun SessionGroupRow(group: com.daybook.app.data.health.HealthSessionGroup, onClick: () -> Unit) {
-    SoftCard(tint = CardTints.Lavender, onClick = onClick, contentPadding = 14.dp, modifier = Modifier.fillMaxWidth()) {
-        Text(group.label, style = DaybookText.CardTitle, color = CardTints.Lavender.onFill)
+    com.daybook.app.ui.workout.beast.BeastAccentCard(hue = BeastTints.Lavender.accent, onClick = onClick, contentPadding = 14.dp, modifier = Modifier.fillMaxWidth()) {
+        Text(group.label, style = DaybookText.CardTitle, color = BeastTints.Lavender.onFill)
         Text(
             buildString {
                 append(formatHealthDuration(group.totalDurationMinutes))
@@ -622,7 +683,7 @@ private fun SessionGroupRow(group: com.daybook.app.data.health.HealthSessionGrou
                 group.totalActiveCalories?.let { append(" · " + formatHealthCalories(it)) }
                 if (group.sessions.size > 1) append(" · ${group.sessions.size} segments")
             },
-            style = DaybookText.Caption, color = CardTints.Lavender.onFillMuted
+            style = DaybookText.Caption, color = BeastTints.Lavender.onFillMuted
         )
     }
 }

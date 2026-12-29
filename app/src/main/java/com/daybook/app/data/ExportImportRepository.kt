@@ -72,7 +72,8 @@ class ExportImportRepository @Inject constructor(
     private val jsonUtils: JsonUtils,
     private val notificationIds: NotificationIdSequence,
     // Item 12 — restoring a manual export's `workoutPhotos` (see `importAllData`).
-    private val workoutPhotoStore: WorkoutPhotoStore
+    private val workoutPhotoStore: WorkoutPhotoStore,
+    private val stretchImageStore: StretchImageStore
 ) {
     private companion object {
         val HHMM: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
@@ -121,7 +122,14 @@ class ExportImportRepository @Inject constructor(
      * question 2): `exportBackup()` itself never populates them (see [DaybookBackup
      * .workoutPhotos]'s KDoc) — they're attached here, after the fact, with a plain `.copy()`.
      */
-    suspend fun exportAllData(): String = jsonUtils.encode(exportBackup().copy(workoutPhotos = exportWorkoutPhotoBlobs()))
+    suspend fun exportAllData(): String = jsonUtils.encode(
+        exportBackup().copy(workoutPhotos = exportWorkoutPhotoBlobs(), stretchImages = exportStretchImageBlobs())
+    )
+
+    private suspend fun exportStretchImageBlobs(): List<com.daybook.app.data.backup.StretchImageBlob> =
+        stretchImageStore.readAll().take(400).map {
+            com.daybook.app.data.backup.StretchImageBlob(it.first, android.util.Base64.encodeToString(it.second, android.util.Base64.NO_WRAP))
+        }
 
     /** Item 12 — reads every session photo file into a base64 blob. Best-effort: a photo whose
      *  file is missing (a prior cleanup bug, external deletion) is skipped rather than failing
@@ -450,7 +458,8 @@ class ExportImportRepository @Inject constructor(
                             streakLongest = h.streakLongest,
                             promptMessage = h.promptMessage,
                             motivation = h.motivation,
-                            journalQuestions = DateTimeUtils.jsonToJournalQuestions(h.journalQuestionsJson)
+                            journalQuestions = DateTimeUtils.jsonToJournalQuestions(h.journalQuestionsJson),
+                            isUntimed = h.isUntimed
                         )
                     },
                     intakeReminders = tasks.map { t ->
@@ -751,7 +760,8 @@ class ExportImportRepository @Inject constructor(
                     streakLongest = d.streakLongest,
                     promptMessage = d.promptMessage?.trim()?.takeIf { it.isNotBlank() },
                     motivation = d.motivation?.trim()?.takeIf { it.isNotBlank() },
-                    journalQuestionsJson = DateTimeUtils.journalQuestionsToJson(d.journalQuestions)
+                    journalQuestionsJson = DateTimeUtils.journalQuestionsToJson(d.journalQuestions),
+                    isUntimed = d.isUntimed
                 )
             }
             val tasks = backup.definitions.intakeReminders.map { d ->
@@ -818,6 +828,13 @@ class ExportImportRepository @Inject constructor(
                         orderIndex = blob.orderIndex, createdAt = jsonUtils.fromIso(blob.createdAt) ?: System.currentTimeMillis()
                     )
                 }.getOrNull()
+            }
+
+            // Stretch images: files outside the DB; same-hash images are skipped, so re-import is safe.
+            backup.stretchImages.forEach { blob ->
+                runCatching {
+                    stretchImageStore.addImported(blob.stretchId, android.util.Base64.decode(blob.base64, android.util.Base64.NO_WRAP))
+                }
             }
 
             database.withTransaction {
@@ -1300,7 +1317,8 @@ class ExportImportRepository @Inject constructor(
                     streakLongest = d.streakLongest,
                     promptMessage = d.promptMessage?.trim()?.takeIf { it.isNotBlank() },
                     motivation = d.motivation?.trim()?.takeIf { it.isNotBlank() },
-                    journalQuestionsJson = DateTimeUtils.journalQuestionsToJson(d.journalQuestions)
+                    journalQuestionsJson = DateTimeUtils.journalQuestionsToJson(d.journalQuestions),
+                    isUntimed = d.isUntimed
                 )
             }
             val tasks = defs.intakeReminders.filter { !preserveLocal || it.id !in existingTaskNotif }.map { d ->

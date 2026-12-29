@@ -24,6 +24,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.layout.onSizeChanged
+import com.daybook.app.data.workout.ExerciseProgress
+import com.daybook.app.data.workout.TIMER_LONG_STEP_SECONDS
+import com.daybook.app.data.workout.TIMER_STEP_SECONDS
+import com.daybook.app.data.workout.TimedBlockPlan
+import com.daybook.app.data.workout.TimedSetPlan
+import com.daybook.app.data.workout.exerciseProgress
+import com.daybook.app.data.workout.exerciseTargetLabel
+import com.daybook.app.data.workout.hasTimedBlocks
+import com.daybook.app.data.workout.isTimedTrackingMode
+import com.daybook.app.data.workout.remainingSessionSeconds
+import com.daybook.app.ui.components.clickableRole
+import com.daybook.app.ui.theme.LocalReduceMotion
+import com.daybook.app.ui.theme.Radius
+import com.daybook.app.ui.theme.StateTokens
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.BasicTextField
@@ -38,6 +60,11 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
+import com.daybook.app.ui.components.DragHandle
+import com.daybook.app.ui.components.dragItem
+import com.daybook.app.ui.components.rememberDragReorder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -48,11 +75,13 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -107,7 +136,7 @@ import com.daybook.app.ui.components.DaybookAlertDialog
 import com.daybook.app.ui.components.DaybookTextField
 import com.daybook.app.ui.components.GhostButton
 import com.daybook.app.ui.components.SheetAction
-import com.daybook.app.ui.components.SoftCard
+import com.daybook.app.ui.workout.beast.BeastCard
 import com.daybook.app.ui.components.SortOption
 import com.daybook.app.ui.components.SortSheet
 import com.daybook.app.ui.components.UndoSnack
@@ -115,13 +144,19 @@ import com.daybook.app.ui.components.clickableImpl
 import com.daybook.app.ui.components.combinedClickableImpl
 import com.daybook.app.ui.icons.DaybookIcons
 import com.daybook.app.ui.theme.AppShapes
-import com.daybook.app.ui.theme.CardTints
+import com.daybook.app.ui.workout.beast.BeastTints
 import com.daybook.app.ui.theme.DaybookColors
 import com.daybook.app.ui.theme.DaybookText
 import com.daybook.app.ui.theme.LocalAccent
 import com.daybook.app.ui.theme.Motion
 import com.daybook.app.ui.theme.Spacing
 import com.daybook.app.ui.workout.beast.BeastPalette
+import com.daybook.app.ui.workout.beast.BeastHeroHeader
+import com.daybook.app.ui.workout.beast.BeastHeroIconButton
+import com.daybook.app.ui.workout.beast.BeastStatTile
+import com.daybook.app.ui.workout.beast.BeastAccentCard
+import com.daybook.app.ui.workout.beast.BeastSetCheck
+import com.daybook.app.ui.workout.beast.beastSetRow
 import com.daybook.app.ui.workout.beast.BeastPrimaryButton
 import com.daybook.app.ui.workout.beast.BeastStickyBar
 import com.daybook.app.ui.workout.beast.BeastText
@@ -139,6 +174,7 @@ private val REST_OPTIONS = linkedMapOf(0 to "Off", 30 to "30s", 60 to "60s", 90 
 // just the keyboard. Matches the 120dp trailing spacer the exercise list already appends after
 // its last item for the same reason (see the `item { ... Spacer(height = 120.dp) }` block above),
 // so a field in the very last exercise card has exactly that much real scroll room to use.
+private const val REST_STEP_SECONDS = 15
 private val STICKY_BAR_CLEARANCE = 120.dp
 
 /**
@@ -173,6 +209,25 @@ fun WorkoutSessionScreen(
     // Item 8 — the rest ring draws a DRAINING arc, so it needs the timer's total as well as what's
     // left of it.
     val restTotal by viewModel.restTotalSeconds.collectAsStateWithLifecycle()
+    val setTimer by viewModel.setTimer.collectAsStateWithLifecycle()
+    var showExerciseList by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val listScope = rememberCoroutineScope()
+    val reduceMotion = LocalReduceMotion.current
+    // Timed-session remaining time: pure function over the CURRENT blocks + live clocks, so it
+    // moves with the running countdown, +/-10s adjustments and rest.
+    val timedPlans = remember(state.blocks) {
+        state.blocks.map { b ->
+            TimedBlockPlan(
+                b.block.id, b.trackingMode, b.block.restSeconds,
+                b.sets.map { TimedSetPlan(it.id, it.completedAt != null, it.durationSeconds) }
+            )
+        }
+    }
+    val showTimedRemaining = hasTimedBlocks(timedPlans)
+    val sessionRemainingSeconds = remainingSessionSeconds(
+        timedPlans, setTimer?.setId, setTimer?.remainingSeconds ?: 0L, restRemaining
+    )
     val finished by viewModel.finished.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val errorToken by viewModel.errorToken.collectAsStateWithLifecycle()
@@ -205,6 +260,39 @@ fun WorkoutSessionScreen(
 
     LaunchedEffect(finished) { if (finished) onFinished() }
 
+    // Drag-to-reorder (DragReorder.kt): the list order must change immediately on each crossing,
+    // so a local id order overrides the DB-backed order until Room echoes the persisted one back.
+    var localOrder by remember { mutableStateOf<List<String>?>(null) }
+    val displayBlocks = remember(state.blocks, localOrder) {
+        val order = localOrder
+        if (order == null || order.size != state.blocks.size) state.blocks
+        else order.mapNotNull { id -> state.blocks.firstOrNull { it.block.id == id } }
+            .takeIf { it.size == state.blocks.size } ?: state.blocks
+    }
+    val dragReorder = rememberDragReorder(keys = displayBlocks.map { it.block.id }, listState = listState) { from, to ->
+        val base = localOrder ?: state.blocks.map { it.block.id }
+        if (from in base.indices && to in base.indices) {
+            localOrder = base.toMutableList().apply { add(to, removeAt(from)) }
+        }
+    }
+    LaunchedEffect(dragReorder.isDragging) {
+        if (!dragReorder.isDragging) {
+            localOrder?.let { viewModel.reorderExercises(it) }
+        }
+    }
+    LaunchedEffect(state.blocks, dragReorder.isDragging) {
+        val order = localOrder
+        if (order != null && !dragReorder.isDragging) {
+            if (state.blocks.map { it.block.id } == order) localOrder = null
+            else { kotlinx.coroutines.delay(1500); localOrder = null }
+        }
+    }
+    // Collapsed cards (per block id, survives rotation/process death): compact rows make long drags practical.
+    var collapsedIds by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
+    val allCollapsed = displayBlocks.isNotEmpty() && displayBlocks.all { it.block.id in collapsedIds }
+    var removeConfirmFor by remember { mutableStateOf<String?>(null) }
+    var barHeightPx by remember { mutableStateOf(0) }
+
     // Bug fix — this screen had no `imePadding()` anywhere. In this edge-to-edge app
     // (`WindowCompat.setDecorFitsSystemWindows(window, false)`), the system keyboard does NOT
     // resize the window on its own; without this, the keyboard drew straight over the bottom
@@ -213,7 +301,7 @@ fun WorkoutSessionScreen(
     // this Box by the keyboard's height while it's shown, so the `weight(1f)` LazyColumn and the
     // BottomCenter bar both reflow above it instead of being covered.
     Box(Modifier.fillMaxSize().imePadding().background(BeastPalette.groundBrush())) {
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().padding(bottom = with(androidx.compose.ui.platform.LocalDensity.current) { barHeightPx.toDp() })) {
         // Bug fix (round 3) — root cause found: this header was a hand-rolled Row with NO
         // status-bar inset handling, unlike every other screen in the app (which uses
         // `BackHeader`/`ScreenHeader`, both of which explicitly add
@@ -228,9 +316,22 @@ fun WorkoutSessionScreen(
         // slot into a floating pill docked bottom-right (see `FinishFab` below); the header now
         // shows just the back arrow and the session's own title (falling back to the local date,
         // then a generic label — same fallback chain `WorkoutDetailScreen` already uses).
-        BackHeader(
+        BeastHeroHeader(
             title = state.session?.title ?: state.session?.localDate ?: "Workout",
-            onBack = { focusManager.clearFocus(force = true); onNavigateBack() }
+            eyebrow = "Live workout",
+            subtitle = if (state.blocks.isEmpty()) "Add your first exercise" else {
+                val done = state.blocks.sumOf { bl -> bl.sets.count { it.completedAt != null } }
+                val total = state.blocks.sumOf { bl -> bl.sets.size }
+                "$done of $total sets done"
+            },
+            leading = { on ->
+                BeastHeroIconButton(
+                    icon = com.daybook.app.ui.icons.ModeIcons.ChevronLeft.bold,
+                    contentDescription = "Back",
+                    onClick = { focusManager.clearFocus(force = true); onNavigateBack() },
+                    onHero = on
+                )
+            }
         )
 
         // Bug fix (post-A6) — the stats card and the +Add Exercise/Discard actions used to live
@@ -241,8 +342,10 @@ fun WorkoutSessionScreen(
         // the header (no gap), and the blocks region is the ONLY flexible (`weight(1f)`) child —
         // it only claims space once there is content to show. Empty, it renders inline (zero
         // height); non-empty, it becomes the scrollable list with the action buttons at its end.
-        Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.screenH)) {
-            SoftCard(tint = CardTints.Neutral, modifier = Modifier.fillMaxWidth()) {
+        val statsHeader: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth()) {
+            Spacer(Modifier.height(14.dp))
+            BeastCard(tint = BeastTints.Neutral, glow = true, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     // §3.2/§4.2 — the elapsed-time ring against a typical 60-minute session
                     // baseline. Kept a LIVE ticker off `viewModel.elapsedSeconds`, same as the
@@ -274,7 +377,7 @@ fun WorkoutSessionScreen(
                                     Text(
                                         elapsedLabel,
                                         style = BeastText.BigNumber.copy(fontSize = if (elapsedLabel.count { it == ':' } > 1) 15.sp else 20.sp),
-                                        color = LocalAccent.current,
+                                        color = com.daybook.app.ui.workout.beast.beastAccentInk(),
                                         maxLines = 1
                                     )
                                     Text("DURATION", style = BeastText.MicroLabel, color = DaybookColors.TextMuted)
@@ -314,17 +417,15 @@ fun WorkoutSessionScreen(
                     }
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatGridTile(
-                            icon = DaybookIcons.BarChart,
+                        BeastStatTile(
                             value = formatVolume(state.stats.totalVolumeKg, weightUnit),
-                            label = "Volume",
-                            tint = CardTints.Mint
+                            label = "Volume", hue = BeastTints.Mint.accent, icon = DaybookIcons.BarChart,
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        StatGridTile(
-                            icon = DaybookIcons.Task,
+                        BeastStatTile(
                             value = "${state.stats.setCount}",
-                            label = "Sets",
-                            tint = CardTints.SlateBlue
+                            label = "Sets", hue = BeastTints.SlateBlue.accent, icon = DaybookIcons.Task,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
@@ -333,7 +434,22 @@ fun WorkoutSessionScreen(
                 // everything below it reflow) the instant a set was ticked. The countdown is a
                 // permanently-reserved ring next to the duration ring instead — see [RestRing].
             }
+            if (state.blocks.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                SessionTimeStrip(
+                    exerciseCount = state.blocks.size,
+                    allCollapsed = allCollapsed,
+                    onToggleCollapseAll = {
+                        focusManager.clearFocus(force = true)
+                        collapsedIds = if (allCollapsed) emptyList() else displayBlocks.map { it.block.id }
+                    },
+                    showRemaining = showTimedRemaining,
+                    remainingSeconds = sessionRemainingSeconds,
+                    onOpenList = { focusManager.clearFocus(force = true); showExerciseList = true }
+                )
+            }
             Spacer(Modifier.height(16.dp))
+        }
         }
 
         if (state.blocks.isEmpty()) {
@@ -342,6 +458,7 @@ fun WorkoutSessionScreen(
             // Round 2 fix — "Discard" moved out of here into the bottom Discard/Finish bar below,
             // so it's always in the same place regardless of whether there are any blocks yet.
             Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.screenH)) {
+                statsHeader()
                 GhostButton(
                     text = "+ Add Exercise",
                     onClick = { focusManager.clearFocus(force = true); onPickExercise() },
@@ -350,13 +467,22 @@ fun WorkoutSessionScreen(
             }
             Spacer(Modifier.weight(1f))
         } else {
-            LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = Spacing.screenH)) {
-                itemsIndexed(state.blocks, key = { _, it -> it.block.id }) { index, blockUi ->
+            LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = Spacing.screenH)) {
+                item(key = "stats-header") { statsHeader() }
+                itemsIndexed(displayBlocks, key = { _, it -> it.block.id }) { index, blockUi ->
+                    val handleContent: @Composable () -> Unit = { DragHandle(dragReorder, blockUi.block.id, handleSize = 44.dp) }
                     ExerciseBlockCard(
                         blockUi = blockUi,
                         weightUnit = weightUnit,
                         onNotesChange = { viewModel.setExerciseNotes(blockUi.block.id, it) },
                         onRestClick = { restSheetForBlock = blockUi.block.id },
+                        runningSetId = setTimer?.setId,
+                        onStartSetTimer = { setId ->
+                            val rest = blockUi.block.restSeconds
+                            if (rest != null && rest > 0) restBlockId = blockUi.block.id
+                            viewModel.startSetTimer(blockUi.block.id, setId)
+                        },
+                        onStopSetTimer = { viewModel.stopSetTimer() },
                         onAddSet = { viewModel.addSet(blockUi.block.id, blockUi.block.exerciseId) },
                         onToggleComplete = { setId ->
                             // H8 fix — completing a set is the trigger the per-block rest timer was
@@ -384,21 +510,22 @@ fun WorkoutSessionScreen(
                         onDeleteSet = { viewModel.deleteSet(it) },
                         onOverflow = { blockOverflowFor = blockUi.block.id },
                         onOpenHistory = { historyFor = Triple(blockUi.block.exerciseId, blockUi.exerciseName, blockUi.trackingMode) },
-                        // §2.9 — wires up the previously-dead `WorkoutRepository.reorderExercises`;
-                        // up/down move buttons, matching RoutineEditScreen's own reorder affordance
-                        // (no drag-and-drop primitive exists elsewhere in this codebase).
-                        canMoveUp = index > 0,
-                        canMoveDown = index < state.blocks.lastIndex,
-                        onMoveUp = {
-                            val ids = state.blocks.map { it.block.id }.toMutableList()
-                            ids.add(index - 1, ids.removeAt(index))
-                            viewModel.reorderExercises(ids)
+                        onSetRest = { sec ->
+                            viewModel.setExerciseRest(blockUi.block.id, sec)
+                            if (sec == null) viewModel.cancelRest()
                         },
-                        onMoveDown = {
-                            val ids = state.blocks.map { it.block.id }.toMutableList()
-                            ids.add(index + 1, ids.removeAt(index))
-                            viewModel.reorderExercises(ids)
-                        }
+                        onUpdateSetType = { setId, t -> viewModel.updateSetType(setId, t) },
+                        onRequestRemove = { removeConfirmFor = blockUi.block.id },
+                        dragHandle = if (displayBlocks.size > 1) handleContent else null,
+                        collapsed = blockUi.block.id in collapsedIds,
+                        onToggleCollapsed = {
+                            val id = blockUi.block.id
+                            collapsedIds = if (id in collapsedIds) collapsedIds - id else collapsedIds + id
+                        },
+                        modifier = Modifier.dragItem(dragReorder, blockUi.block.id)
+                            // animateItem on the dragged row would animate its slot change on top of
+                            // the drag offset compensation (visible jump), so it is skipped while held.
+                            .then(if (reduceMotion || dragReorder.draggedKey == blockUi.block.id) Modifier else Modifier.animateItem())
                     )
                     Spacer(Modifier.height(12.dp))
                 }
@@ -408,7 +535,7 @@ fun WorkoutSessionScreen(
                         onClick = { focusManager.clearFocus(force = true); onPickExercise() },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(Modifier.height(120.dp))
+                    Spacer(Modifier.height(24.dp))
                 }
             }
         }
@@ -420,7 +547,16 @@ fun WorkoutSessionScreen(
     // content. Finish keeps its compact-pill styling (PrimaryButton itself always fills its row).
     // Bug fix — this used to be a bare Row with no backing, so scrolled list content showed
     // through/behind it; `BeastStickyBar` gives it a scrim + solid footer, proper insets, padding.
-    BeastStickyBar(modifier = Modifier.align(Alignment.BottomCenter)) {
+    Column(Modifier.align(Alignment.BottomCenter).onSizeChanged { barHeightPx = it.height }) {
+    TimerDock(
+        setTimer = setTimer,
+        restRemainingSeconds = restRemaining,
+        onAdjustSet = { viewModel.adjustSetTimer(it) },
+        onStopSet = { viewModel.stopSetTimer() },
+        onAdjustRest = { viewModel.adjustRest(it) },
+        onSkipRest = { viewModel.cancelRest() }
+    )
+    BeastStickyBar {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -431,6 +567,7 @@ fun WorkoutSessionScreen(
             // the sheet's own Finish button is what actually calls `viewModel.finish()`.
             FinishFab(onClick = { focusManager.clearFocus(force = true); showFinishSheet = true })
         }
+    }
     }
     UndoSnack(token = errorToken, text = errorMessage ?: "")
     }
@@ -473,17 +610,72 @@ fun WorkoutSessionScreen(
         neutralHeader = true
     )
 
-    val overflowBlockId = blockOverflowFor
-    BottomSheetMenu(
-        visible = overflowBlockId != null,
-        onDismiss = { blockOverflowFor = null },
-        actions = listOfNotNull(
-            overflowBlockId?.let {
-                SheetAction(Icons.Filled.MoreVert, "Remove exercise", destructive = true) {
-                    viewModel.removeExercise(it); blockOverflowFor = null
+    if (showExerciseList) {
+        val runningIdx = setTimer?.let { t -> state.blocks.indexOfFirst { it.block.id == t.blockId } }?.takeIf { it >= 0 }
+        val progress = exerciseProgress(state.blocks.map { b -> b.sets.map { it.completedAt != null } }, runningIdx)
+        val entries = state.blocks.mapIndexed { i, b ->
+            ExerciseListEntry(
+                name = b.exerciseName,
+                progress = progress[i],
+                target = exerciseTargetLabel(b.trackingMode, b.sets.map { it.durationSeconds }),
+                setsDone = b.sets.count { it.completedAt != null },
+                setsTotal = b.sets.size
+            )
+        }
+        ExerciseListSheet(
+            entries = entries,
+            remainingSeconds = if (showTimedRemaining) sessionRemainingSeconds else null,
+            runningSeconds = setTimer?.remainingSeconds,
+            onDismiss = { showExerciseList = false },
+            onJump = { index ->
+                showExerciseList = false
+                // View-only navigation: the session model has no "current exercise" to switch, so
+                // jumping just scrolls the list. The clocks live in the ViewModel and are untouched.
+                listScope.launch {
+                    if (reduceMotion) listState.scrollToItem(index + 1) else listState.animateScrollToItem(index + 1)
                 }
             }
         )
+    }
+
+    val overflowBlockId = blockOverflowFor
+    val overflowBlock = state.blocks.firstOrNull { it.block.id == overflowBlockId }
+    BottomSheetMenu(
+        visible = overflowBlock != null,
+        onDismiss = { blockOverflowFor = null },
+        actions = overflowBlock?.let { bu ->
+            val id = bu.block.id
+            val cur = bu.block.restSeconds
+            fun setRest(sec: Int?) {
+                viewModel.setExerciseRest(id, sec)
+                if (sec == null) viewModel.cancelRest()
+                blockOverflowFor = null
+            }
+            listOf(
+                SheetAction(Icons.Filled.Refresh, if (cur != null) "Rest timer: on (tap to turn off)" else "Rest timer: off (tap to turn on)") {
+                    setRest(if (cur != null) null else 90)
+                },
+                SheetAction(Icons.Filled.Refresh, "Rest 60s" + if (cur == 60) "  (current)" else "") { setRest(60) },
+                SheetAction(Icons.Filled.Refresh, "Rest 90s" + if (cur == 90) "  (current)" else "") { setRest(90) },
+                SheetAction(Icons.Filled.Refresh, "Rest 2m" + if (cur == 120) "  (current)" else "") { setRest(120) },
+                SheetAction(Icons.Filled.Refresh, "Rest 3m" + if (cur == 180) "  (current)" else "") { setRest(180) },
+                SheetAction(Icons.Filled.Edit, "History and how-to") {
+                    historyFor = Triple(bu.block.exerciseId, bu.exerciseName, bu.trackingMode)
+                    blockOverflowFor = null
+                },
+                SheetAction(Icons.Filled.Delete, "Remove exercise", destructive = true) {
+                    removeConfirmFor = id; blockOverflowFor = null
+                }
+            )
+        } ?: emptyList()
+    )
+    ConfirmDeleteDialog(
+        visible = removeConfirmFor != null,
+        itemName = "exercise",
+        title = "Remove this exercise?",
+        body = "Its sets in this workout are removed.",
+        onConfirm = { removeConfirmFor?.let { viewModel.removeExercise(it) }; removeConfirmFor = null },
+        onDismiss = { removeConfirmFor = null }
     )
 
     ConfirmDeleteDialog(
@@ -511,6 +703,252 @@ fun WorkoutSessionScreen(
             onDismiss = { showEditDuration = false },
             onConfirm = { newSeconds -> viewModel.setElapsedSeconds(newSeconds); showEditDuration = false }
         )
+    }
+}
+
+/** Time-left strip under the stats card: total remaining time for timed (DURATION) sessions plus
+ *  the entry point to the exercise list. Always laid out when the session has exercises, so its
+ *  height never changes as the clock ticks. */
+@Composable
+private fun SessionTimeStrip(exerciseCount: Int, allCollapsed: Boolean, onToggleCollapseAll: () -> Unit, showRemaining: Boolean, remainingSeconds: Long, onOpenList: () -> Unit) {
+    val shape = RoundedCornerShape(Radius.md)
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = StateTokens.minTouch)
+            .clip(shape)
+            .background(DaybookColors.SurfaceElevated)
+            .border(1.dp, DaybookColors.Hairline, shape)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (showRemaining) {
+            val label = formatElapsed(remainingSeconds)
+            Column(
+                Modifier.semantics {
+                    contentDescription = "Session time remaining, ${remainingSeconds / 60} minutes ${remainingSeconds % 60} seconds"
+                }
+            ) {
+                Text("TIME LEFT", style = BeastText.MicroLabel, color = DaybookColors.TextMuted)
+                Text(label, style = DaybookText.Numeral, color = com.daybook.app.ui.workout.beast.beastAccentInk(), maxLines = 1)
+            }
+        } else {
+            Text(
+                if (exerciseCount == 1) "1 exercise" else "$exerciseCount exercises",
+                style = DaybookText.CardSubtitle, color = DaybookColors.TextMuted
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        Box(
+            Modifier
+                .heightIn(min = StateTokens.minTouch)
+                .clickableRole(remember { MutableInteractionSource() }, Role.Button, onToggleCollapseAll)
+                .padding(horizontal = 8.dp)
+                .semantics { contentDescription = if (allCollapsed) "Expand all exercises" else "Minimize all exercises to reorder" },
+            contentAlignment = Alignment.Center
+        ) {
+            Text(if (allCollapsed) "Expand all" else "Minimize / Reorder", style = DaybookText.CardSubtitle, color = com.daybook.app.ui.workout.beast.beastAccentInk())
+        }
+        Box(
+            Modifier
+                .heightIn(min = StateTokens.minTouch)
+                .clickableRole(interaction, Role.Button, onOpenList)
+                .padding(horizontal = 8.dp)
+                .semantics { contentDescription = "Open exercise list" },
+            contentAlignment = Alignment.Center
+        ) {
+            Text("View all  ›", style = DaybookText.CardSubtitle, color = com.daybook.app.ui.workout.beast.beastAccentInk())
+        }
+    }
+}
+
+/** Floating clock controls above the Discard/Finish bar: shown only while an exercise clock or a
+ *  rest is running, as an overlay so it never reflows the exercise cards. */
+@Composable
+private fun TimerDock(
+    setTimer: SetTimerUi?,
+    restRemainingSeconds: Long?,
+    onAdjustSet: (Int) -> Unit,
+    onStopSet: () -> Unit,
+    onAdjustRest: (Int) -> Unit,
+    onSkipRest: () -> Unit
+) {
+    val restRunning = (restRemainingSeconds ?: 0L) > 0L
+    if (setTimer == null && !restRunning) return
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.screenH)
+            .clip(RoundedCornerShape(Radius.lg))
+            .background(DaybookColors.Surface)
+            .border(1.dp, DaybookColors.Hairline, RoundedCornerShape(Radius.lg))
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+    ) {
+        if (setTimer != null) {
+            ClockAdjustRow(
+                label = "EXERCISE", seconds = setTimer.remainingSeconds,
+                what = "exercise time", onAdjust = onAdjustSet, onStop = onStopSet
+            )
+        }
+        if (restRunning) {
+            ClockAdjustRow(
+                label = "REST", seconds = restRemainingSeconds ?: 0L,
+                what = "rest time", onAdjust = onAdjustRest, onStop = onSkipRest,
+                step = REST_STEP_SECONDS, stopText = "Skip", stopDescription = "Skip rest"
+            )
+        }
+    }
+}
+
+@Composable
+private fun ClockAdjustRow(
+    label: String,
+    seconds: Long,
+    what: String,
+    onAdjust: (Int) -> Unit,
+    onStop: (() -> Unit)?,
+    step: Int = TIMER_STEP_SECONDS,
+    stopText: String = "Stop",
+    stopDescription: String = "Stop exercise timer"
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = BeastText.MicroLabel, color = DaybookColors.TextMuted)
+            Text(formatElapsed(seconds), style = DaybookText.Numeral, color = com.daybook.app.ui.workout.beast.beastAccentInk(), maxLines = 1)
+        }
+        ClockStepButton(
+            text = "−${step}s",
+            description = "Subtract $step seconds from $what",
+            longDescription = "Subtract $TIMER_LONG_STEP_SECONDS seconds from $what",
+            onClick = { onAdjust(-step) },
+            onLongClick = { onAdjust(-TIMER_LONG_STEP_SECONDS) }
+        )
+        ClockStepButton(
+            text = "+${step}s",
+            description = "Add $step seconds to $what",
+            longDescription = "Add $TIMER_LONG_STEP_SECONDS seconds to $what",
+            onClick = { onAdjust(step) },
+            onLongClick = { onAdjust(TIMER_LONG_STEP_SECONDS) }
+        )
+        if (onStop != null) {
+            ClockStepButton(
+                text = stopText, description = stopDescription,
+                longDescription = stopDescription, onClick = onStop, onLongClick = onStop
+            )
+        }
+    }
+}
+
+/** >= 48dp tap target. Tap = +/-10s; long-press = +/-30s (optional extra). */
+@Composable
+private fun ClockStepButton(
+    text: String,
+    description: String,
+    longDescription: String,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(Radius.md)
+    Box(
+        Modifier
+            .size(width = 60.dp, height = StateTokens.minTouch)
+            .clip(shape)
+            .background(DaybookColors.SurfaceElevated)
+            .border(1.dp, DaybookColors.Hairline, shape)
+            .combinedClickableImpl(
+                interaction = interaction,
+                onLongClickLabel = longDescription,
+                onLongClick = onLongClick,
+                onClick = onClick
+            )
+            .semantics { role = Role.Button; contentDescription = description },
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, style = DaybookText.Numeral, color = DaybookColors.TextPrimary, maxLines = 1)
+    }
+}
+
+private data class ExerciseListEntry(
+    val name: String,
+    val progress: ExerciseProgress,
+    val target: String,
+    val setsDone: Int,
+    val setsTotal: Int
+)
+
+/** Read-only overview of every exercise (done / current / remaining + target). Pure UI state: it
+ *  does not touch the ViewModel's clocks, so they keep running underneath. Tapping a row only
+ *  scrolls the session list to that exercise. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExerciseListSheet(
+    entries: List<ExerciseListEntry>,
+    remainingSeconds: Long?,
+    runningSeconds: Long?,
+    onDismiss: () -> Unit,
+    onJump: (Int) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = com.daybook.app.ui.theme.DaybookColors.SurfaceElevated,
+        shape = AppShapes.sheet
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.screenH, vertical = 8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Exercises", style = DaybookText.SectionTitle, color = DaybookColors.TextPrimary, modifier = Modifier.weight(1f))
+                Column(horizontalAlignment = Alignment.End) {
+                    if (runningSeconds != null) {
+                        Text("Running ${formatElapsed(runningSeconds)}", style = DaybookText.Numeral, color = com.daybook.app.ui.workout.beast.beastAccentInk())
+                    }
+                    if (remainingSeconds != null) {
+                        Text("Time left ${formatElapsed(remainingSeconds)}", style = DaybookText.Caption, color = DaybookColors.TextMuted)
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                itemsIndexed(entries) { index, e ->
+                    val interaction = remember { MutableInteractionSource() }
+                    val (statusText, statusColor) = when (e.progress) {
+                        ExerciseProgress.DONE -> "Done" to BeastTints.Mint.accent
+                        ExerciseProgress.CURRENT -> "Now" to BeastPalette.hotAccent()
+                        ExerciseProgress.UPCOMING -> "Next" to DaybookColors.TextMuted
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clickableRole(interaction, Role.Button) { onJump(index) }
+                            .padding(vertical = 6.dp)
+                            .semantics { contentDescription = "${e.name}, $statusText, ${e.target}. Go to exercise" },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                e.name, style = DaybookText.CardTitle,
+                                color = if (e.progress == ExerciseProgress.DONE) DaybookColors.TextMuted else DaybookColors.TextPrimary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${e.target} · ${e.setsDone}/${e.setsTotal} done",
+                                style = DaybookText.Caption, color = DaybookColors.TextMuted
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(statusText, style = DaybookText.CardSubtitle, color = statusColor)
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
     }
 }
 
@@ -551,7 +989,27 @@ private fun RestRing(
     val progress = if (running && total != null) {
         (remainingSeconds!!.toFloat() / total.toFloat()).coerceIn(0f, 1f)
     } else 0f
-    Box(modifier) {
+    // Heartbeat pulse while the rest is running (faster in the last 3 s); one-shot pop on "Done".
+    val reduceMotion = com.daybook.app.ui.components.rememberReducedMotion()
+    val remaining = remainingSeconds ?: -1L
+    val pulseOn = running && !reduceMotion && remaining > 0L
+    val pulse = if (pulseOn) {
+        val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "restPulse")
+        val v by t.animateFloat(
+            1f, if (remaining <= 3L) 1.07f else 1.025f,
+            androidx.compose.animation.core.infiniteRepeatable(
+                androidx.compose.animation.core.tween(if (remaining <= 3L) 450 else 900, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                androidx.compose.animation.core.RepeatMode.Reverse
+            ),
+            label = "restPulseV"
+        )
+        v
+    } else 1f
+    val donePop by androidx.compose.animation.core.animateFloatAsState(
+        if (running && remaining == 0L && !reduceMotion) 1.12f else 1f,
+        com.daybook.app.ui.components.MotionTokens.bouncySpring(), label = "restDonePop"
+    )
+    Box(modifier.graphicsLayer { val sc = pulse * donePop; scaleX = sc; scaleY = sc }) {
         RingStat(
             progress = progress,
             ringColor = if (running) accent else DaybookColors.Hairline,
@@ -570,7 +1028,7 @@ private fun RestRing(
                         else -> "Done"
                     },
                     style = BeastText.BigNumber.copy(fontSize = 18.sp),
-                    color = if (running) accent else DaybookColors.TextFaint,
+                    color = if (running) com.daybook.app.ui.workout.beast.beastAccentInk() else DaybookColors.TextMuted,
                     maxLines = 1
                 )
                 Text(
@@ -682,7 +1140,7 @@ private fun FinishWorkoutSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = DaybookColors.Surface,
+        containerColor = com.daybook.app.ui.theme.DaybookColors.SurfaceElevated,
         shape = AppShapes.sheet
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.screenH, vertical = 8.dp)) {
@@ -783,6 +1241,9 @@ private fun ExerciseBlockCard(
     weightUnit: WeightUnit,
     onNotesChange: (String) -> Unit,
     onRestClick: () -> Unit,
+    runningSetId: String?,
+    onStartSetTimer: (String) -> Unit,
+    onStopSetTimer: () -> Unit,
     onAddSet: () -> Unit,
     onToggleComplete: (String) -> Unit,
     onUpdateWeight: (String, Float?) -> Unit,
@@ -792,10 +1253,13 @@ private fun ExerciseBlockCard(
     onDeleteSet: (String) -> Unit,
     onOverflow: () -> Unit,
     onOpenHistory: () -> Unit,
-    canMoveUp: Boolean,
-    canMoveDown: Boolean,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit
+    onSetRest: (Int?) -> Unit,
+    onUpdateSetType: (String, String) -> Unit,
+    onRequestRemove: () -> Unit,
+    dragHandle: (@Composable () -> Unit)?,
+    collapsed: Boolean,
+    onToggleCollapsed: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     // §3 fix — this used to call `onNotesChange` (a DB write) on every keystroke, contradicting
     // this composable's own stated "save on focus-loss, never per-keystroke" convention
@@ -806,7 +1270,38 @@ private fun ExerciseBlockCard(
     val restInteraction = remember { MutableInteractionSource() }
     // §3.7/§4.2 — the block picks up its exercise's muscle-group tint instead of always Neutral.
     val tint = muscleTint(blockUi.primaryMuscle)
-    SoftCard(tint = tint, modifier = Modifier.fillMaxWidth()) {
+    if (collapsed) {
+        val doneSets = blockUi.sets.count { it.completedAt != null }
+        val restSecsC = blockUi.block.restSeconds
+        BeastAccentCard(hue = tint.accent, modifier = modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                dragHandle?.invoke()
+                ExerciseThumbnail(
+                    imageId = blockUi.imageId, hasStartPeak = blockUi.hasStartPeak,
+                    fallbackIcon = DaybookIcons.Category, tint = tint, size = 36.dp,
+                    primaryMuscle = blockUi.primaryMuscle, equipment = blockUi.equipment
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    blockUi.exerciseName,
+                    style = DaybookText.CardTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold),
+                    color = tint.accent, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("$doneSets/${blockUi.sets.size}", style = DaybookText.CardSubtitle, color = tint.onFill)
+                if (restSecsC != null && restSecsC > 0) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.clip(CircleShape).background(tint.fillRaised).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                        Text(REST_OPTIONS[restSecsC] ?: "${restSecsC}s", style = DaybookText.CardSubtitle, color = tint.onFill)
+                    }
+                }
+                CircleIconButton(icon = Icons.Filled.KeyboardArrowDown, contentDescription = "Expand exercise", onClick = onToggleCollapsed)
+            }
+        }
+        return
+    }
+    BeastAccentCard(hue = tint.accent, modifier = modifier.fillMaxWidth()) {
         // Owner feedback round 4 (2026-09-20) — Top-alignment (from the prior spacing pass, meant
         // to keep the icon buttons pinned to a wrapped 3-line name's first line) broke the far more
         // common case: a short, single-line name no longer lines up with the 40dp thumbnail beside
@@ -827,53 +1322,55 @@ private fun ExerciseBlockCard(
             )
             Spacer(Modifier.width(12.dp))
             Text(
-                blockUi.exerciseName, style = DaybookText.CardTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                blockUi.exerciseName, style = DaybookText.CardTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold),
                 color = tint.accent,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).clickableImpl(nameInteraction, onOpenHistory)
             )
-            // §2.9 — up/down move buttons: the previously-dead `WorkoutRepository.reorderExercises`
-            // wired up, matching RoutineEditScreen's own reorder affordance.
-            // User feedback round — these read as too small next to the enlarged set-complete
-            // toggle below; bumped from 32.dp to the app-wide `CircleIconButton` default (44.dp,
-            // already used by the unlabeled "More" button on the same row) for visual consistency.
-            CircleIconButton(
-                icon = Icons.Filled.KeyboardArrowUp, contentDescription = "Move up",
-                onClick = onMoveUp, enabled = canMoveUp, size = 44.dp
-            )
-            CircleIconButton(
-                icon = Icons.Filled.KeyboardArrowDown, contentDescription = "Move down",
-                onClick = onMoveDown, enabled = canMoveDown, size = 44.dp
-            )
+            dragHandle?.invoke()
+            CircleIconButton(icon = Icons.Filled.KeyboardArrowUp, contentDescription = "Collapse exercise", onClick = onToggleCollapsed)
             CircleIconButton(icon = Icons.Filled.MoreVert, contentDescription = "More", onClick = onOverflow)
         }
         Spacer(Modifier.height(Spacing.sm))
         DaybookTextField(
             value = notesText,
-            onValueChange = { notesText = it },
-            label = null, placeholder = "Add notes here…",
-            // User feedback round — this rendered as a hardcoded dark `SurfaceElevated` box that
-            // clashed against the card's own muscle-group tint (e.g. Rose), reading as a harsh,
-            // attention-grabbing black rectangle for what should be a quiet, optional field.
-            // Passing the card's own `tint` makes it use `tint.fillRaised`/`onFill`/`accent`
-            // instead, so it reads as a recessed area of the same card rather than a foreign block.
+            onValueChange = { notesText = it.replace('\n', ' ') },
+            label = null, placeholder = "Add a note or cue…",
+            // Wraps to as many lines as the cue needs (it used to clip to one line mid-sentence).
+            singleLine = false,
             tint = tint,
             modifier = Modifier.onFocusChanged { state ->
                 if (notesWasFocused && !state.isFocused) onNotesChange(notesText)
                 notesWasFocused = state.isFocused
             }
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(6.dp))
+        val restSecs = blockUi.block.restSeconds
         Row(
-            Modifier.fillMaxWidth().clickableImpl(restInteraction, onRestClick).padding(vertical = 6.dp),
+            Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                // Bug fix — casing mismatch: this read "Rest Timer: OFF" (all-caps value) while
-                // the rest-timer picker sheet it opens labels the same state "Off" (sentence
-                // case) via REST_OPTIONS. Matching that here so the same setting isn't shown two
-                // different ways a tap apart.
-                "Rest Timer: ${blockUi.block.restSeconds?.let { "${it}s" } ?: "Off"}",
-                style = DaybookText.Caption, color = tint.onFillMuted
+            Box(
+                Modifier
+                    .heightIn(min = StateTokens.minTouch)
+                    .clip(CircleShape)
+                    .background(tint.fillRaised)
+                    .clickableImpl(restInteraction, onRestClick)
+                    .padding(horizontal = 14.dp)
+                    .semantics { contentDescription = "Rest timer length, opens presets" },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    if (restSecs != null && restSecs > 0) "Rest  ${REST_OPTIONS[restSecs] ?: "${restSecs}s"}" else "Rest  off",
+                    style = DaybookText.CardSubtitle, color = tint.onFill
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            androidx.compose.material3.Switch(
+                checked = restSecs != null && restSecs > 0,
+                onCheckedChange = { on -> onSetRest(if (on) 90 else null) },
+                modifier = Modifier.semantics { contentDescription = "Rest timer on or off" }
             )
         }
         Spacer(Modifier.height(8.dp))
@@ -881,8 +1378,26 @@ private fun ExerciseBlockCard(
             blockUi = blockUi, tint = tint, weightUnit = weightUnit, onToggleComplete = onToggleComplete,
             onUpdateWeight = onUpdateWeight, onUpdateReps = onUpdateReps,
             onUpdateDuration = onUpdateDuration, onUpdateDistance = onUpdateDistance,
-            onDeleteSet = onDeleteSet
+            onDeleteSet = onDeleteSet, onUpdateSetType = onUpdateSetType
         )
+        if (isTimedTrackingMode(blockUi.trackingMode)) {
+            Spacer(Modifier.height(8.dp))
+            val runningHere = blockUi.sets.firstOrNull { it.id == runningSetId }
+            val nextSet = blockUi.sets.firstOrNull { it.completedAt == null && (it.durationSeconds ?: 0) > 0 }
+            if (runningHere != null) {
+                GhostButton(
+                    text = "Stop timer (set ${runningHere.setNumber})",
+                    onClick = onStopSetTimer, modifier = Modifier.fillMaxWidth()
+                )
+            } else if (nextSet != null) {
+                GhostButton(
+                    text = "Start set ${nextSet.setNumber} · ${nextSet.durationSeconds}s",
+                    onClick = { onStartSetTimer(nextSet.id) },
+                    enabled = runningSetId == null,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
         Spacer(Modifier.height(8.dp))
         GhostButton(text = "+ Add Set", onClick = onAddSet, modifier = Modifier.fillMaxWidth())
     }
@@ -898,7 +1413,8 @@ private fun SetTable(
     onUpdateReps: (String, Int?) -> Unit,
     onUpdateDuration: (String, Int?) -> Unit,
     onUpdateDistance: (String, Float?) -> Unit,
-    onDeleteSet: (String) -> Unit
+    onDeleteSet: (String) -> Unit,
+    onUpdateSetType: (String, String) -> Unit
 ) {
     val columns = columnsFor(blockUi.trackingMode)
     // Redesign — the per-row bin icon is gone: it was both a mis-tap hazard (sitting right next
@@ -967,23 +1483,10 @@ private fun SetTable(
             // animated in the instant `completedAt` flips from null so the transition itself
             // draws the eye, plus a solid accent bar down the row's left edge for a highlight that
             // survives even if the fill tint is close to the block colour on a given tint/theme.
-            val rowBg by animateColorAsState(
-                if (completed) tint.accent.copy(alpha = 0.22f) else Color.Transparent,
-                animationSpec = Motion.softSpring(),
-                label = "setRowBg"
-            )
-            val edgeBarColor = tint.accent
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(rowBg)
-                    .then(
-                        if (completed) {
-                            Modifier.drawBehind {
-                                drawRect(color = edgeBarColor, size = size.copy(width = 3.dp.toPx()))
-                            }
-                        } else Modifier
-                    )
+                    .beastSetRow(completed)
                     .prCelebration(trigger = isPr)
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1005,7 +1508,7 @@ private fun SetTable(
                                             interaction = setInteraction,
                                             onLongClickLabel = "Delete set",
                                             onLongClick = { deleteSetTarget = s.id },
-                                            onClick = {}
+                                            onClick = { deleteSetTarget = s.id }
                                         )
                                         .padding(6.dp),
                                     contentAlignment = Alignment.Center
@@ -1013,7 +1516,15 @@ private fun SetTable(
                                     if (isPr) {
                                         PrBadge()
                                     } else {
-                                        Text("${s.setNumber}", style = DaybookText.CardSubtitle, color = DaybookColors.TextPrimary)
+                                        val typeLabel = when (s.setType) { "WARMUP" -> "W"; "DROPSET" -> "D"; "FAILURE" -> "F"; else -> null }
+                                        // Warm-ups are excluded from the working-set numbering.
+                                        val workingNo = blockUi.sets.takeWhile { it.id != s.id }.count { it.setType != "WARMUP" } + 1
+                                        Text(
+                                            typeLabel ?: "$workingNo",
+                                            style = DaybookText.CardSubtitle,
+                                            color = if (typeLabel != null) tint.accent else DaybookColors.TextPrimary,
+                                            fontWeight = if (typeLabel != null) androidx.compose.ui.text.font.FontWeight.ExtraBold else null
+                                        )
                                     }
                                 }
                             }
@@ -1087,13 +1598,6 @@ private fun SetTable(
                             // without fighting the surrounding card color. Row-level green highlight
                             // above is untouched.
                             SetColumn.COMPLETE -> {
-                                val completeInteraction = remember { MutableInteractionSource() }
-                                val completePressed by completeInteraction.collectIsPressedAsState()
-                                val completeScale by animateFloatAsState(
-                                    if (completePressed) 0.92f else 1f, Motion.pressSpring(), label = "setCompleteScale"
-                                )
-                                val toggleSize = 46.dp
-                                val mintTint = CardTints.Mint
                                 // Item 10 fix (owner LOCKED decision) — a set with nothing typed in
                                 // any of its tracked cells cannot be ticked. `candidateSet` already
                                 // mirrors live uncommitted text (see the PR-badge comment above),
@@ -1101,42 +1605,15 @@ private fun SetTable(
                                 // after the field commits on blur. Already-completed rows stay
                                 // tappable regardless, so un-ticking is never blocked.
                                 val canComplete = completed || hasTrackedValue(blockUi.trackingMode, candidateSet)
-                                val completeBg by animateColorAsState(
-                                    if (completed) mintTint.fillRaised else DaybookColors.SurfaceElevated,
-                                    label = "setCompleteBg"
+                                BeastSetCheck(
+                                    completed = completed,
+                                    enabled = canComplete,
+                                    onClick = {
+                                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        onToggleComplete(s.id)
+                                    },
+                                    description = if (canComplete) "Complete set" else "Complete set — enter a value first"
                                 )
-                                val completeBorder = if (completed) mintTint.accent.copy(alpha = 0.4f) else DaybookColors.Hairline
-                                val completeFg = if (completed) mintTint.accent else DaybookColors.TextPrimary
-                                Box(
-                                    modifier = Modifier
-                                        .graphicsLayer {
-                                            scaleX = completeScale; scaleY = completeScale
-                                            alpha = if (canComplete) 1f else 0.4f
-                                        }
-                                        .size(toggleSize)
-                                        .clip(AppShapes.tile)
-                                        .background(completeBg)
-                                        .border(1.dp, completeBorder, AppShapes.tile)
-                                        .then(
-                                            if (canComplete) {
-                                                Modifier.clickableImpl(completeInteraction) {
-                                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                                    onToggleComplete(s.id)
-                                                }
-                                            } else Modifier
-                                        )
-                                        .semantics {
-                                            contentDescription = if (canComplete) "Complete set" else "Complete set — enter a value first"
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = null,
-                                        tint = completeFg,
-                                        modifier = Modifier.size(toggleSize * 0.6f)
-                                    )
-                                }
                             }
                         }
                     }
@@ -1148,17 +1625,23 @@ private fun SetTable(
     // §2.9 — the previously-dead `WorkoutSessionViewModel.deleteSet` wired up: a mistyped or
     // accidentally-added set is no longer permanent for the session. Now reached via long-press
     // on the set's number (see the SET column above) rather than an always-visible bin icon.
+    val typeTargetSet = blockUi.sets.firstOrNull { it.id == deleteSetTarget }
     BottomSheetMenu(
-        visible = deleteSetTarget != null,
+        visible = typeTargetSet != null,
         onDismiss = { deleteSetTarget = null },
-        actions = listOfNotNull(
-            deleteSetTarget?.let { id ->
+        actions = typeTargetSet?.let { ts ->
+            fun pick(t: String) { onUpdateSetType(ts.id, t); deleteSetTarget = null }
+            fun mark(t: String, l: String) = if (ts.setType == t) "$l  (current)" else l
+            listOf(
+                SheetAction(Icons.Filled.Check, mark("NORMAL", "Normal")) { pick("NORMAL") },
+                SheetAction(Icons.Filled.Refresh, mark("WARMUP", "Warm-up"), description = "Not counted in set numbering") { pick("WARMUP") },
+                SheetAction(Icons.Filled.KeyboardArrowDown, mark("DROPSET", "Drop set")) { pick("DROPSET") },
+                SheetAction(Icons.Filled.Warning, mark("FAILURE", "To failure")) { pick("FAILURE") },
                 SheetAction(Icons.Filled.Delete, "Delete set", destructive = true) {
-                    onDeleteSet(id)
-                    deleteSetTarget = null
+                    onDeleteSet(ts.id); deleteSetTarget = null
                 }
-            }
-        )
+            )
+        } ?: emptyList()
     )
 }
 

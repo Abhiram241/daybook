@@ -1,5 +1,7 @@
 package com.daybook.app.ui.detail
 
+import com.daybook.app.ui.icons.ModeIcons
+import com.daybook.app.ui.theme.themedScreenBg
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -106,7 +108,7 @@ fun DetailScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(DaybookColors.Bg)
+            .themedScreenBg()
     ) {
         Column(Modifier.fillMaxSize()) {
             // v0.5.3 Phase 4 (§4.1) — pinned back header carrying the compact title; §5.7 moves the
@@ -126,8 +128,8 @@ fun DetailScreen(
                 }
             }
             if (isLoading && timelineEvents.isEmpty()) {
-                Box(Modifier.fillMaxWidth().padding(Spacing.lg), contentAlignment = Alignment.Center) {
-                    androidx.compose.material3.CircularProgressIndicator(color = DaybookColors.TextPrimary)
+                Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.screenH, vertical = Spacing.md)) {
+                    repeat(4) { com.daybook.app.ui.components.SkeletonRow() }
                 }
             }
 
@@ -211,21 +213,35 @@ private fun IdentityHeader(
     tint: CardTint
 ) {
     Column {
-        IconTile(icon = Icons.getIcon(iconKey), tint = tint, size = 64.dp)
-        Spacer(Modifier.height(12.dp))
-        BigHeadline(title.ifBlank { "Details" })
-        subtitle?.let {
-            Text(it, style = DaybookText.CardSubtitle, color = DaybookColors.TextMuted)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconTile(icon = Icons.getIcon(iconKey), tint = tint, size = 60.dp)
+            Spacer(Modifier.width(Spacing.lg))
+            Column(Modifier.weight(1f)) {
+                BigHeadline(title.ifBlank { "Details" })
+                subtitle?.let {
+                    Text(it, style = DaybookText.CardSubtitle, color = DaybookColors.TextMuted)
+                }
+            }
         }
         // Customization round (rec 8 / SD-6): the "why this matters" note, as a quoted line.
-        motivation?.let {
-            Spacer(Modifier.height(6.dp))
-            Text("\u201C$it\u201D", style = DaybookText.CardSubtitle, color = tint.accent)
+        if (motivation != null || category != null) {
+            Spacer(Modifier.height(Spacing.md))
+            SettingsCard {
+                motivation?.let {
+                    SettingsRow(
+                        icon = ModeIcons.Sparkles.current(),
+                        title = "\u201C$it\u201D",
+                        titleColor = tint.accentAsText(),
+                        trailing = {}
+                    )
+                }
+                if (motivation != null && category != null) SettingsRowDivider()
+                category?.let {
+                    SettingsValueRow(icon = ModeIcons.Tune.current(), title = "Category", value = it)
+                }
+            }
         }
-        category?.let {
-            Text("Category: $it", style = DaybookText.Metadata, color = DaybookColors.TextMuted)
-        }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(Spacing.sm))
     }
 }
 
@@ -264,11 +280,14 @@ private fun HistoryTab(
         // but show only an empty state (no search field, no "Activity" section, no rows).
         if (isOngoing) {
             item {
-                EmptyState(
-                    icon = DaybookIcons.Clock,
-                    title = "No activity",
-                    body = "Ongoing habits don't track day-to-day logs."
-                )
+                SettingsCard {
+                    EmptyState(
+                        icon = DaybookIcons.Clock,
+                        title = "No activity",
+                        body = "Ongoing habits don't track day-to-day logs.",
+                        tint = CardTints.Neutral
+                    )
+                }
             }
             return@LazyColumn
         }
@@ -283,24 +302,30 @@ private fun HistoryTab(
             )
         }
         item {
-            Spacer(Modifier.height(4.dp))
-            SectionHeader("Activity")
+            Spacer(Modifier.height(Spacing.xs))
+            SettingsSectionLabel("Activity")
         }
 
         when {
             unfilteredEmpty -> item {
-                EmptyState(
-                    icon = DaybookIcons.Clock,
-                    title = "No activity yet",
-                    body = "Actions on this item will appear here."
-                )
+                SettingsCard {
+                    EmptyState(
+                        icon = DaybookIcons.Clock,
+                        title = "No activity yet",
+                        body = "Actions on this item will appear here.",
+                        tint = CardTints.Neutral
+                    )
+                }
             }
             rows.isEmpty() -> item {
-                EmptyState(
-                    icon = DaybookIcons.Clock,
-                    title = "No matches",
-                    body = "Nothing in this item's history matches your search."
-                )
+                SettingsCard {
+                    EmptyState(
+                        icon = ModeIcons.Search.current(),
+                        title = "No matches",
+                        body = "Nothing in this item's history matches your search.",
+                        tint = CardTints.Neutral
+                    )
+                }
             }
             else -> items(rows, key = { it.id }) { event ->
                 val occId = event.occurrenceId
@@ -363,8 +388,8 @@ private fun StatsTab(
     ) {
         item { IdentityHeader(iconKey, title, subtitle, motivation, category, tint) }
         item {
-            Spacer(Modifier.height(4.dp))
-            SectionHeader("Stats")
+            Spacer(Modifier.height(Spacing.xs))
+            SettingsSectionLabel("Stats")
         }
         // §5.7 — all cards CardTints.Neutral; the number carries the identity accent.
         if (streaksVisible) item(key = "stat-streaks") {
@@ -374,15 +399,11 @@ private fun StatsTab(
                     .height(IntrinsicSize.Min)
                     .animateItem(fadeInSpec = if (rmDetail) snap() else Motion.medium(), fadeOutSpec = if (rmDetail) snap() else Motion.fast())
             ) {
-                StatCard(label = "Current streak", modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        androidx.compose.material3.Icon(DaybookIcons.Flame, null, tint = tint.accent, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("${stats.currentStreak}", style = MaterialTheme.typography.displayMedium, color = tint.accent)
-                    }
+                StatCard(label = "Current streak", icon = ModeIcons.Flame.current(), modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Text("${stats.currentStreak}", style = MaterialTheme.typography.displayMedium, color = tint.accentAsText())
                 }
-                StatCard(label = "Best", modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    Text("${stats.longestStreak}", style = MaterialTheme.typography.displayMedium, color = tint.accent)
+                StatCard(label = "Best", icon = ModeIcons.Trophy.current(), modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Text("${stats.longestStreak}", style = MaterialTheme.typography.displayMedium, color = tint.accentAsText())
                 }
             }
         }
@@ -396,11 +417,11 @@ private fun StatsTab(
                         .height(IntrinsicSize.Min)
                         .animateItem(fadeInSpec = if (rmDetail) snap() else Motion.medium(), fadeOutSpec = if (rmDetail) snap() else Motion.fast())
                 ) {
-                    StatCard(label = "Completion rate", modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        Text("${stats.completionRatePct}%", style = MaterialTheme.typography.displayMedium, color = tint.accent)
+                    StatCard(label = "Completion rate", icon = ModeIcons.Check.current(), modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        Text("${stats.completionRatePct}%", style = MaterialTheme.typography.displayMedium, color = tint.accentAsText())
                     }
-                    StatCard(label = "This month", modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        Text("${stats.thisMonthCount}", style = MaterialTheme.typography.displayMedium, color = tint.accent)
+                    StatCard(label = "This month", icon = ModeIcons.Calendar.current(), modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        Text("${stats.thisMonthCount}", style = MaterialTheme.typography.displayMedium, color = tint.accentAsText())
                     }
                 }
             }
@@ -411,12 +432,15 @@ private fun StatsTab(
 @Composable
 private fun StatCard(
     label: String,
+    icon: ImageVector,
     modifier: Modifier = Modifier,
     value: @Composable ColumnScope.() -> Unit
 ) {
     SoftCard(tint = CardTints.Neutral, modifier = modifier) {
-        Text(label, style = DaybookText.Metadata, color = DaybookColors.TextMuted)
-        Spacer(Modifier.height(8.dp))
+        SettingsIconTile(icon)
+        Spacer(Modifier.height(Spacing.md))
+        Text(label.uppercase(), style = DaybookText.Metadata, color = DaybookColors.TextMuted)
+        Spacer(Modifier.height(Spacing.xs))
         value()
     }
 }

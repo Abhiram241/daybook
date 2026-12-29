@@ -1,5 +1,7 @@
 package com.daybook.app.ui.components
 
+import com.daybook.app.ui.theme.T
+import com.daybook.app.ui.theme.panel
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.snap
 import com.daybook.app.ui.theme.LocalReduceMotion
@@ -56,12 +58,12 @@ fun BoxScope.UndoSnack(token: Int, text: String = "Undone") {
         Row(
             Modifier
                 .clip(AppShapes.pill)
-                .background(DaybookColors.SurfaceElevated)
-                .border(1.dp, DaybookColors.Hairline, AppShapes.pill)
+                .panel(AppShapes.pill, level = 2)
+                .clip(AppShapes.pill)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text, style = DaybookText.CardSubtitle, color = DaybookColors.TextPrimary)
+            Text(text, style = DaybookText.CardSubtitle, color = T.textPrimary)
         }
     }
 }

@@ -96,6 +96,13 @@ interface RoutineDao {
      *  duplicate custom exercise keeps pointing at something real. */
     @Query("UPDATE workout_routine_exercises SET exercise_id = :toId WHERE exercise_id = :fromId")
     suspend fun reassignExerciseIdInRoutineExercises(fromId: String, toId: String)
+
+    // ---------------------------------------------------------------- library audit (merge/undo)
+    @Query("SELECT id FROM workout_routine_exercises WHERE exercise_id = :exerciseId")
+    suspend fun routineExerciseIdsFor(exerciseId: String): List<String>
+
+    @Query("UPDATE workout_routine_exercises SET exercise_id = :toId WHERE id IN (:ids)")
+    suspend fun setRoutineExercisesExerciseId(ids: List<String>, toId: String)
 }
 
 /** Plain Room POJO for [RoutineDao.observeRoutineSummaries] — not an @Entity. */

@@ -23,8 +23,9 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.daybook.app.ui.components.DaybookAlertDialog
-import com.daybook.app.ui.components.FormGroup
-import com.daybook.app.ui.components.SectionHeader
+import com.daybook.app.ui.components.SettingsRowDivider
+import com.daybook.app.ui.components.SettingsSection
+import com.daybook.app.ui.components.SettingsValueRow
 import com.daybook.app.ui.theme.DaybookColors
 import com.daybook.app.ui.theme.DaybookText
 import com.daybook.app.ui.theme.Spacing
@@ -42,46 +43,33 @@ fun ItemSnoozeSection(viewModel: ItemSnoozeViewModel = hiltViewModel()) {
     val rows by viewModel.rows.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<SnoozeRow?>(null) }
 
-    Spacer(Modifier.height(Spacing.listGap))
-    SectionHeader("Snooze one reminder")
-    FormGroup(title = null) {
-        Text(
-            "Pause a single reminder for 1 to 30 days. Everything else keeps its schedule. " +
-                "Reminders during the snooze are recorded as skipped.",
-            style = DaybookText.Caption,
-            color = DaybookColors.TextMuted,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-        )
+    SettingsSection(
+        "Snooze one reminder",
+        subtitle = "Pause a single reminder for 1 to 30 days. Everything else keeps its schedule. " +
+            "Reminders during the snooze are recorded as skipped."
+    ) {
         if (rows.isEmpty()) {
-            Text(
-                "No reminders yet.",
-                style = DaybookText.Caption,
-                color = DaybookColors.TextMuted,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-            )
+            SettingsValueRow(icon = null, title = "No reminders yet", value = "")
         }
-        rows.forEach { row ->
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(row.label, style = DaybookText.CardTitle, color = DaybookColors.TextPrimary, maxLines = 1)
-                    if (row.untilEpoch > 0L) {
-                        val end = Instant.ofEpochMilli(row.untilEpoch).atZone(ZoneId.systemDefault())
-                        Text(
-                            "Snoozed until ${endFormatter.format(end)}",
-                            style = DaybookText.Caption,
-                            color = DaybookColors.TextMuted
-                        )
-                    }
-                }
-                if (row.untilEpoch > 0L) {
-                    TextButton(onClick = { viewModel.end(row) }) { Text("End snooze") }
-                } else {
-                    TextButton(onClick = { editing = row }) { Text("Snooze") }
-                }
+        rows.forEachIndexed { i, row ->
+            if (i > 0) SettingsRowDivider(indented = false)
+            if (row.untilEpoch > 0L) {
+                val end = Instant.ofEpochMilli(row.untilEpoch).atZone(ZoneId.systemDefault())
+                SettingsValueRow(
+                    icon = null,
+                    title = row.label,
+                    subtitle = "Snoozed until ${endFormatter.format(end)}",
+                    value = "End snooze",
+                    valueColor = DaybookColors.Warning,
+                    onClick = { viewModel.end(row) }
+                )
+            } else {
+                SettingsValueRow(
+                    icon = null,
+                    title = row.label,
+                    value = "Snooze",
+                    onClick = { editing = row }
+                )
             }
         }
     }

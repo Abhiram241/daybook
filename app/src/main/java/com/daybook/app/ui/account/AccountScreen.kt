@@ -114,10 +114,10 @@ private fun SignedInAccount(
         // Identity. v0.5.3 Phase 5 (§5.17) — the email is an attached, copyable row now, not a
         // header subtitle.
         val identity = st.email ?: st.uid
-        SectionHeader("Signed in")
+        com.daybook.app.ui.components.SettingsSectionLabel("Signed in")
         SettingsGroup {
             SettingsRow(
-                icon = MI.Filled.Person,
+                icon = com.daybook.app.ui.icons.ModeIcons.Account.current(),
                 title = identity,
                 trailing = {
                     TextLink("Copy", onClick = { clipboard.setText(AnnotatedString(identity)) })
@@ -126,14 +126,14 @@ private fun SignedInAccount(
         }
 
         Spacer(Modifier.height(Spacing.listGap))
-        SectionHeader("Sync")
+        com.daybook.app.ui.components.SettingsSectionLabel("Sync")
         SettingsGroup {
             SyncStatusRow(syncStatus) { vm.syncNow() }
         }
 
         if (canUseGooglePhoto || suggestedName != null) {
             Spacer(Modifier.height(Spacing.listGap))
-            SectionHeader("From your Google account")
+            com.daybook.app.ui.components.SettingsSectionLabel("From your Google account")
             SettingsGroup {
                 if (canUseGooglePhoto) {
                     SettingsRow(
@@ -159,7 +159,13 @@ private fun SignedInAccount(
         // v0.5.3 Phase 5 (§5.17) — the deliberate weight difference: "Sign out" is a GhostButton
         // (reversible), "Delete account" a Danger TextLink inside the danger box (irreversible).
         Spacer(Modifier.height(Spacing.sectionGap))
-        GhostButton(text = if (form.signOutNeedsForce) "Sign out anyway" else "Sign out", onClick = { vm.signOut(force = form.signOutNeedsForce) }, enabled = !form.busy, modifier = Modifier.fillMaxWidth())
+        SettingsGroup {
+            com.daybook.app.ui.components.SettingsPrimaryRow(
+                icon = com.daybook.app.ui.icons.ModeIcons.Account.current(),
+                title = if (form.signOutNeedsForce) "Sign out anyway" else "Sign out",
+                onClick = { if (!form.busy) vm.signOut(force = form.signOutNeedsForce) }
+            )
+        }
 
         Spacer(Modifier.height(Spacing.listGap))
         // v0.5.3 Phase 5 (§5.17 / backlog #32) — SoftCard with a Danger-tinted border, not a

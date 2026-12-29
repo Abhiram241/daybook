@@ -62,7 +62,7 @@ class HabitJournalEditViewModel @Inject constructor(
             _state.update {
                 it.copy(
                     title = habit?.title ?: "Entry",
-                    scheduledTime = DateTimeUtils.formatTime(DateTimeUtils.timestampToLocalTime(occ.scheduledFor))
+                    scheduledTime = com.daybook.app.ui.components.habitScheduledTimeText(occ.scheduledFor, habit)
                 )
             }
         }

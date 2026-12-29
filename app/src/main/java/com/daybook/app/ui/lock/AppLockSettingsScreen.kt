@@ -1,5 +1,6 @@
 package com.daybook.app.ui.lock
 
+import com.daybook.app.ui.theme.themedSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -111,53 +112,36 @@ fun AppLockSettingsScreen(
     }
 
     SettingsSubScreen("Privacy & lock", onNavigateBack) {
-        Text(
+        com.daybook.app.ui.components.SettingsNote(
             "Ask for a PIN" + (if (biometricsAvailable) " or fingerprint" else "") +
-                " before opening Daybook. Unlimited attempts, no lockout.",
-            style = DaybookText.CardSubtitle,
-            color = DaybookColors.TextMuted,
-            modifier = Modifier.padding(bottom = 12.dp)
+                " before opening Daybook. Unlimited attempts, no lockout."
         )
-
+        com.daybook.app.ui.components.SettingsSectionLabel("App lock")
         SettingsGroup {
-            SettingsRow(
-                icon = DaybookIcons.Lock,
+            com.daybook.app.ui.components.SettingsSwitchRow(
+                icon = com.daybook.app.ui.icons.ModeIcons.Shield.current(),
                 title = "App lock",
                 subtitle = if (enabled) "On" else "Off",
-                // v0.5.3 Phase 5 (§5.16) — the whole row toggles the switch, matching SortSheet.ArchivedRow.
-                onClick = {
+                checked = enabled,
+                onCheckedChange = { on ->
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     error = null
-                    if (!enabled) flow = LockFlow.EnableSetPin else beginDisable()
-                },
-                trailing = {
-                    Switch(
-                        checked = enabled,
-                        onCheckedChange = { on ->
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            error = null
-                            if (on) flow = LockFlow.EnableSetPin else beginDisable()
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedTrackColor = LocalAccent.current,
-                            checkedThumbColor = DaybookColors.OnAccent
-                        )
-                    )
+                    if (on) flow = LockFlow.EnableSetPin else beginDisable()
                 }
             )
             if (enabled) {
                 SettingsRowDivider()
-                SettingsRow(
+                com.daybook.app.ui.components.SettingsNavRow(
                     icon = DaybookIcons.Lock,
                     title = "Change PIN",
                     subtitle = "Set a new 4-digit PIN",
                     onClick = { error = null; flow = LockFlow.ChangeCurrent }
                 )
                 SettingsRowDivider()
-                SettingsRow(
-                    icon = DaybookIcons.Clock,
+                com.daybook.app.ui.components.SettingsValueRow(
+                    icon = com.daybook.app.ui.icons.ModeIcons.Timer.current(),
                     title = "Lock after",
-                    subtitle = timeout.label,
+                    value = timeout.label,
                     onClick = { timeoutSheet = true }
                 )
             }
@@ -273,8 +257,8 @@ private fun PinDialog(
                     cursorBrush = SolidColor(DaybookColors.TextPrimary),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .themedSurface(AppShapes.field, DaybookColors.SurfaceElevated)
                         .clip(AppShapes.field)
-                        .background(DaybookColors.SurfaceElevated)
                         .padding(horizontal = 14.dp, vertical = 14.dp)
                 )
                 if (error != null) {

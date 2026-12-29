@@ -26,7 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.daybook.app.data.health.HealthMetric
-import com.daybook.app.ui.components.SoftCard
+import com.daybook.app.ui.workout.beast.BeastCard
 import com.daybook.app.ui.theme.CardTint
 import com.daybook.app.ui.theme.DaybookText
 import com.daybook.app.ui.workout.beast.BeastText
@@ -62,8 +62,8 @@ fun HealthMetricCard(
     } else {
         modifier.fillMaxWidth().fillMaxHeight().heightIn(min = 108.dp)
     }
-    SoftCard(
-        tint = tint,
+    com.daybook.app.ui.workout.beast.BeastAccentCard(
+        hue = tint.accent,
         onClick = onClick,
         contentPadding = if (compact) 14.dp else 16.dp,
         modifier = sizeMod.semantics(mergeDescendants = true) { contentDescription = description }
@@ -111,7 +111,7 @@ private fun HeroMetric(metric: HealthMetric, tint: CardTint) {
         Text(metric.label, style = DaybookText.Caption, color = tint.onFillMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.height(2.dp))
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(metric.value, style = BeastText.BigNumber, color = tint.onFill, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(metric.value, style = BeastText.BigNumber.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = tint.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (metric.unit != null) {
                 Spacer(Modifier.width(4.dp))
                 Text(
@@ -131,7 +131,7 @@ private fun MetricBlock(metric: HealthMetric, tint: CardTint) {
     Column {
         Text(metric.label, style = DaybookText.Caption, color = tint.onFillMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(metric.value, style = BeastText.TileNumber, color = tint.onFill, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(metric.value, style = BeastText.TileNumber, color = tint.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (metric.unit != null) {
                 Spacer(Modifier.width(3.dp))
                 Text(

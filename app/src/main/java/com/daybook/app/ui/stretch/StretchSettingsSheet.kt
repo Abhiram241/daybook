@@ -26,6 +26,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.daybook.app.stretch.android.StretchSettings
@@ -34,6 +36,7 @@ import com.daybook.app.ui.components.SectionHeader
 import com.daybook.app.ui.components.clickableImpl
 import com.daybook.app.ui.theme.AppShapes
 import com.daybook.app.ui.theme.DaybookColors
+import com.daybook.app.ui.workout.beast.over
 import com.daybook.app.ui.theme.DaybookText
 import com.daybook.app.ui.theme.LocalAccent
 import com.daybook.app.ui.theme.Spacing
@@ -80,7 +83,7 @@ fun StretchSettingsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = state,
-        containerColor = DaybookColors.Surface,
+        containerColor = com.daybook.app.ui.workout.beast.LocalBeastSurface.current.cardBottom,
         shape = AppShapes.sheet,
     ) {
         Column(
@@ -91,7 +94,7 @@ fun StretchSettingsSheet(
                 .padding(horizontal = Spacing.screenH)
                 .navigationBarsPadding()
         ) {
-            Text("Stretch voice", style = DaybookText.SectionTitle, color = DaybookColors.TextPrimary)
+            Text("Stretch voice", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = com.daybook.app.ui.workout.beast.LocalBeastSurface.current.text)
             Spacer(Modifier.height(4.dp))
             Text(
                 "Spoken stretch names use Android text-to-speech. Beeps follow media volume.",
@@ -99,7 +102,7 @@ fun StretchSettingsSheet(
             )
             Spacer(Modifier.height(16.dp))
 
-            SectionHeader("Speech rate")
+            com.daybook.app.ui.workout.beast.BeastSectionLabel("Speech rate")
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Slider(
                     value = settings.speechRate,
@@ -133,7 +136,7 @@ fun StretchSettingsSheet(
                 }
                 list == null -> Text("Loading voices...", style = DaybookText.Caption, color = DaybookColors.TextMuted)
                 else -> {
-                    SectionHeader("Language")
+                    com.daybook.app.ui.workout.beast.BeastSectionLabel("Language")
                     val tags = languageTagsOf(list.map { it.locale.toLanguageTag() })
                     ChoiceRow("Device default", settings.languageTag == null, accent) {
                         onChange { it.copy(languageTag = null, voiceName = null) }
@@ -144,7 +147,7 @@ fun StretchSettingsSheet(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    SectionHeader("Voice")
+                    com.daybook.app.ui.workout.beast.BeastSectionLabel("Voice")
                     ChoiceRow("Engine default", settings.voiceName == null, accent) {
                         onChange { it.copy(voiceName = null) }
                     }
@@ -163,18 +166,27 @@ fun StretchSettingsSheet(
 
 @Composable
 private fun ChoiceRow(label: String, selected: Boolean, accent: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    val ink = com.daybook.app.ui.workout.beast.readableOn(
+        accent.copy(alpha = 0.18f).over(DaybookColors.Surface), accent, DaybookColors.TextPrimary
+    )
     Row(
         Modifier
             .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .androidx_clip14()
+            .background(if (selected) accent.copy(alpha = 0.18f) else androidx.compose.ui.graphics.Color.Transparent)
             .clickableImpl(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { onClick() }
-            .padding(vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             label, style = DaybookText.CardSubtitle,
-            color = if (selected) accent else DaybookColors.TextPrimary,
+            color = if (selected) ink else DaybookColors.TextPrimary, fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.ExtraBold else null,
             modifier = Modifier.weight(1f), maxLines = 2
         )
-        if (selected) Text("Selected", style = DaybookText.Caption, color = accent)
+        if (selected) Text("Selected", style = DaybookText.Caption, color = ink)
     }
 }
+
+private fun Modifier.androidx_clip14(): Modifier =
+    this.then(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp)))

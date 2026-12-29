@@ -83,7 +83,8 @@ class StretchNotifier(
 
         private fun base(context: Context): NotificationCompat.Builder =
             NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_notification)
+                .setSmallIcon(com.daybook.app.util.notification.NotificationIcons.icon(com.daybook.app.util.notification.NotificationKind.STRETCH))
+                .setColor(com.daybook.app.util.notification.NotificationIcons.color(com.daybook.app.util.notification.NotificationKind.STRETCH))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)

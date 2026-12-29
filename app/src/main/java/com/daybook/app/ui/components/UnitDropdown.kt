@@ -1,5 +1,6 @@
 package com.daybook.app.ui.components
 
+import com.daybook.app.ui.theme.sheetColor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -67,7 +68,7 @@ fun UnitDropdown(
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            containerColor = DaybookColors.Surface
+            containerColor = com.daybook.app.ui.theme.T.sheetColor
         ) {
             options.forEach { (key, text) ->
                 DropdownMenuItem(

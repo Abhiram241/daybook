@@ -183,23 +183,22 @@ object CardTintsLight {
  * compile unchanged. Non-composable readers use [CardTintsDark] directly.
  */
 object CardTints {
-    private val light: Boolean
-        @Composable get() = !LocalIsDark.current
+    private val set: CardTintSet
+        @Composable get() = LocalCardTintSet.current ?: CardTintSet.legacy(LocalIsDark.current)
 
-    val Lavender: CardTint @Composable get() = if (light) CardTintsLight.Lavender else CardTintsDark.Lavender
-    val Peach: CardTint @Composable get() = if (light) CardTintsLight.Peach else CardTintsDark.Peach
-    val Mint: CardTint @Composable get() = if (light) CardTintsLight.Mint else CardTintsDark.Mint
-    val Butter: CardTint @Composable get() = if (light) CardTintsLight.Butter else CardTintsDark.Butter
-    val SlateBlue: CardTint @Composable get() = if (light) CardTintsLight.SlateBlue else CardTintsDark.SlateBlue
-    val Rose: CardTint @Composable get() = if (light) CardTintsLight.Rose else CardTintsDark.Rose
-    val Neutral: CardTint @Composable get() = if (light) CardTintsLight.Neutral else CardTintsDark.Neutral
-    val ALL: List<CardTint> @Composable get() = if (light) CardTintsLight.ALL else CardTintsDark.ALL
+    val Lavender: CardTint @Composable get() = set.Lavender
+    val Peach: CardTint @Composable get() = set.Peach
+    val Mint: CardTint @Composable get() = set.Mint
+    val Butter: CardTint @Composable get() = set.Butter
+    val SlateBlue: CardTint @Composable get() = set.SlateBlue
+    val Rose: CardTint @Composable get() = set.Rose
+    val Neutral: CardTint @Composable get() = set.Neutral
+    val ALL: List<CardTint> @Composable get() = set.ALL
 
-    @Composable fun byIndex(i: Int): CardTint = if (light) CardTintsLight.byIndex(i) else CardTintsDark.byIndex(i)
-    @Composable fun byId(id: String): CardTint = if (light) CardTintsLight.byId(id) else CardTintsDark.byId(id)
+    @Composable fun byIndex(i: Int): CardTint = set.byIndex(i)
+    @Composable fun byId(id: String): CardTint = set.byId(id)
     @Composable fun resolve(overrideName: String?, positionalIndex: Int): CardTint =
-        if (light) CardTintsLight.resolve(overrideName, positionalIndex)
-        else CardTintsDark.resolve(overrideName, positionalIndex)
+        set.resolve(overrideName, positionalIndex)
 }
 
 object Spacing {
@@ -319,4 +318,58 @@ enum class IconButtonSize(val dp: Dp) {
     Md(40.dp),
     Lg(44.dp),
     Fab(56.dp)
+}
+
+/**
+ * Plan Phase 3 — radius scale (dp, unscaled). Use for ad-hoc rounding where an [AppShapes] role
+ * does not fit; the [AppShapes] roles remain the first choice because they follow corner_scale.
+ */
+object Radius {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 12.dp
+    val lg = 16.dp
+    val xl = 24.dp
+    val full = 999.dp
+}
+
+/**
+ * Plan Phase 3 — elevation as tonal layering. Depth is expressed by stepping the fill toward the
+ * text colour (a few percent per level) plus the hairline border, not by drop shadows. Level 0 is
+ * the page, 1 a card, 2 a raised/pressed card or menu, 3 a dialog/sheet.
+ */
+object Elevation {
+    const val MaxLevel = 3
+    private val steps = floatArrayOf(0f, 0.04f, 0.08f, 0.12f)
+
+    /** Pure: blend fraction toward the content colour for [level] (clamped 0..3). */
+    fun overlayFraction(level: Int): Float = steps[level.coerceIn(0, MaxLevel)]
+
+    /** [base] raised to [level] by blending toward [content]. */
+    fun tonal(base: Color, content: Color, level: Int): Color =
+        androidx.compose.ui.graphics.lerp(base, content, overlayFraction(level))
+}
+
+/** Plan Phase 3 — interaction / disabled / focus / selected state tokens. */
+object StateTokens {
+    /** Disabled label/icon alpha (M3 spec). */
+    const val disabledContent = 0.38f
+
+    /** Disabled container alpha (M3 spec). */
+    const val disabledContainer = 0.12f
+
+    /** Overlay alpha drawn over a pressed surface. */
+    const val pressedOverlay = 0.10f
+
+    /** Overlay alpha drawn over a hovered / focused surface. */
+    const val focusedOverlay = 0.08f
+
+    /** Keyboard / D-pad focus ring thickness. */
+    val focusRing = 2.dp
+
+    /** Selected-state outline thickness (paired with a check or fill so it is never colour-only). */
+    val selectedOutline = 2.dp
+
+    /** Minimum interactive target (WCAG 2.5.5 / Material). */
+    val minTouch = 48.dp
 }

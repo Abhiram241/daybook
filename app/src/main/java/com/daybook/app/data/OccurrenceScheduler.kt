@@ -58,7 +58,63 @@ fun isNoScheduleHabit(type: HabitType): Boolean = type == HabitType.STREAK
  * arms nothing at all). Used by [OccurrenceScheduler.syncHabitInternal]'s post-sync arm call.
  * See `HabitJournalSchedulerTest`.
  */
-fun armsOwnAlarm(type: HabitType): Boolean = type == HabitType.INDIVIDUAL || type == HabitType.JOURNAL
+fun armsOwnAlarm(type: HabitType, isUntimed: Boolean = false): Boolean =
+    (type == HabitType.INDIVIDUAL || type == HabitType.JOURNAL) && !isUntimed
+
+/**
+ * Habits optional-time round (plan §8) — the fixed local time an untimed ("All day") habit's
+ * occurrence row is stored at. Never armed, never notified; displayed as "All day".
+ */
+val UNTIMED_SENTINEL_TIME: java.time.LocalTime = java.time.LocalTime.of(23, 59)
+
+/**
+ * Plan §8 — pure: is this habit effectively untimed? Only INDIVIDUAL / JOURNAL can be untimed;
+ * a stray `is_untimed` flag on BATCH / STREAK is ignored so those types are never affected.
+ */
+fun habitIsEffectivelyUntimed(type: HabitType, isUntimed: Boolean): Boolean =
+    isUntimed && (type == HabitType.INDIVIDUAL || type == HabitType.JOURNAL)
+
+/** Plan §8 — pure: is [millis] the all-day sentinel instant (local 23:59) in [zone]? */
+fun isUntimedSentinelMillis(millis: Long, zone: ZoneId = ZoneId.systemDefault()): Boolean {
+    val t = java.time.Instant.ofEpochMilli(millis).atZone(zone).toLocalTime()
+    return t.hour == UNTIMED_SENTINEL_TIME.hour && t.minute == UNTIMED_SENTINEL_TIME.minute
+}
+
+/** Plan §8 — pure: occurrence ids are `"$habitId:$millis"`; recovers `millis`, or null. */
+fun occurrenceIdMillis(occurrenceId: String): Long? =
+    occurrenceId.substringAfterLast(':', "").toLongOrNull()
+
+/**
+ * Plan §8 — pure: the one-per-active-day sentinel instants for an untimed habit over
+ * [windowDays] days from [today]. Empty [activeDays] means every day. Dates in
+ * [skipDates] (local dates that already hold a resolved occurrence, e.g. a completed timed row from
+ * before a timed->untimed switch) get no row, so a day never shows twice.
+ */
+fun untimedSlots(
+    activeDays: Collection<com.daybook.app.data.model.DayOfWeek>,
+    today: LocalDate,
+    windowDays: Long,
+    zone: ZoneId,
+    skipDates: Set<String> = emptySet()
+): List<Long> {
+    val out = ArrayList<Long>()
+    for (d in 0 until windowDays) {
+        val date = today.plusDays(d)
+        if (activeDays.isNotEmpty() && activeDays.none { it.name == date.dayOfWeek.name }) continue
+        if (date.toString() in skipDates) continue
+        out += date.atTime(UNTIMED_SENTINEL_TIME).atZone(zone).toInstant().toEpochMilli()
+    }
+    return out
+}
+
+/**
+ * Plan §8 — pure: among a habit's still-pending occurrences from the start of today ([pendingIds] =
+ * `"$habitId:$millis"`), the ones no longer in the (re)generated schedule ([scheduleIds]). A
+ * time removal/change or a timed<->untimed switch must cancel and delete exactly these, so no
+ * stale alarm or posted notification survives an edit.
+ */
+fun pendingIdsOutsideSchedule(pendingIds: List<String>, scheduleIds: Set<String>): List<String> =
+    pendingIds.filter { it !in scheduleIds }
 
 /**
  * UX overhaul item 3 — pure: should a per-occurrence ("individual") habit notification be posted
@@ -161,6 +217,13 @@ class OccurrenceScheduler @Inject constructor(
      */
     private fun effectiveTimesJson(habit: Habit, checkinTime: String): String =
         if (habit.type == HabitType.BATCH) checkinTime else habit.timesJson
+
+    /** Plan §8 — local dates already holding a RESOLVED (non-pending) occurrence for [habitId]. */
+    private suspend fun resolvedLocalDates(habitId: String): Set<String> =
+        db.habitOccurrenceDao().getScheduledStatusesForHabit(habitId)
+            .filter { it.status != Occurrence.Status.PENDING }
+            .map { it.localDate ?: DateTimeUtils.timestampToLocalDate(it.scheduledFor).toString() }
+            .toHashSet()
 
     /** All wall-clock instants for the next [WINDOW_DAYS] days matching the schedule. */
     private fun slots(timesJson: String, activeDaysJson: String): List<Long> {
@@ -378,9 +441,34 @@ class OccurrenceScheduler @Inject constructor(
         }
         val now = System.currentTimeMillis()
         val checkinTime = db.appSettingsDao().getSettings()?.habitCheckinTime ?: DEFAULT_CHECKIN
+        val untimed = habitIsEffectivelyUntimed(habit.type, habit.isUntimed)
         val timesJson = effectiveTimesJson(habit, checkinTime)
-        val habitSlots = slots(timesJson, habit.activeDaysJson)
-        Log.i(TAG, "syncHabit($habitId) type=${habit.type} slots=${habitSlots.size}")
+        val zone = ZoneId.systemDefault()
+        val habitSlots = if (untimed) {
+            // Plan §8: one sentinel (23:59) row per active day, skipping days already resolved.
+            untimedSlots(
+                DateTimeUtils.jsonToDays(habit.activeDaysJson), LocalDate.now(), WINDOW_DAYS.toLong(), zone,
+                skipDates = resolvedLocalDates(habitId)
+            )
+        } else {
+            slots(timesJson, habit.activeDaysJson)
+        }
+        // Plan §8.3(5): time removed/changed or timed<->untimed switch — cancel (alarm, refire alarm
+        // AND posted shade notification) and delete every unresolved row from the start of today
+        // that is no longer in the schedule, incl. today's already-fired ones. Resolved rows stay.
+        run {
+            val scheduleIds = habitSlots.map { occId(habitId, it) }.toHashSet()
+            val pendingRefs = db.habitOccurrenceDao().futurePendingAlarmRefsForHabit(habitId, startOfTodayMillis())
+            val retire = pendingIdsOutsideSchedule(pendingRefs.map { it.id }, scheduleIds).toHashSet()
+            if (retire.isNotEmpty()) {
+                pendingRefs.filter { it.id in retire }.forEach {
+                    notificationUtils.cancelReminderAlarm(it.id, it.notificationId, isHabit = true)
+                    notificationUtils.cancelNotification(it.notificationId)
+                }
+                db.habitOccurrenceDao().deleteByIds(retire.toList())
+            }
+        }
+        Log.i(TAG, "syncHabit($habitId) title='${habit.title}' type=${habit.type} untimed=$untimed times='$timesJson' days='${habit.activeDaysJson}' slots=${habitSlots.size}")
         // v0.5.3 Phase 3 (A2) — see [syncTaskInternal]: spare the rows for slots still in the
         // schedule so their notification_id (and armed alarm) is reused, not leaked and re-minted.
         val wantedIds = habitSlots.filter { it >= now - 60_000L }.map { occId(habitId, it) }
@@ -414,7 +502,8 @@ class OccurrenceScheduler @Inject constructor(
         orphaned.forEach { notificationUtils.cancelNotification(it) }
         // Journal-as-habit round (B4): JOURNAL schedules exactly like INDIVIDUAL — own per-time
         // alarms, no BATCH substitution (already excluded above via effectiveTimesJson).
-        if (armsOwnAlarm(habit.type)) armNextHabitInternal(habitId)
+        // Plan §8: untimed habits never arm (armsOwnAlarm is untimed-aware; armNext re-checks).
+        if (armsOwnAlarm(habit.type, habit.isUntimed)) armNextHabitInternal(habitId)
         // BATCH habits are surfaced by the single app-wide check-in alarm, armed by armBatchCheckIn().
     }
 
@@ -425,8 +514,8 @@ class OccurrenceScheduler @Inject constructor(
         // "next" alarm. Only the app-wide check-in alarm surfaces BATCH. Guards every caller,
         // including resolveHabit / logHabitJournal, not just the type-gated call in syncHabitInternal.
         val owner = db.habitDao().getHabitById(habitId)
-        if (owner != null && !armsOwnAlarm(owner.type)) {
-            Log.i(TAG, "armNextHabit($habitId): type=${owner.type} does not arm its own alarm — skipping")
+        if (owner != null && !armsOwnAlarm(owner.type, owner.isUntimed)) {
+            Log.i(TAG, "armNextHabit($habitId): type=${owner.type} untimed=${owner.isUntimed} does not arm its own alarm — skipping")
             return
         }
         val now = System.currentTimeMillis()
@@ -1097,6 +1186,8 @@ class OccurrenceScheduler @Inject constructor(
         notificationUtils.cancelNotification(occ.notificationId)
         // See snoozeFoodMed.
         if (suppressedUntilFor(occ.habitId) > 0L) return@withLock
+        // Plan §8: an untimed habit never gets an alarm, not even a snooze one.
+        if (habit != null && habitIsEffectivelyUntimed(habit.type, habit.isUntimed)) return@withLock
         notificationUtils.scheduleReminderAlarm(occ.id, occ.notificationId, isHabit = true, triggerAtMillis = quietDefer(System.currentTimeMillis() + snoozeMs), isRefire = true)
     }
 

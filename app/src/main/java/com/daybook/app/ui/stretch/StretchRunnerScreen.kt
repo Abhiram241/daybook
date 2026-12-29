@@ -4,6 +4,8 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,12 +18,19 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,9 +51,10 @@ import com.daybook.app.stretch.engine.StretchEvent
 import com.daybook.app.stretch.engine.StretchState
 import com.daybook.app.ui.components.BackHeader
 import com.daybook.app.ui.components.GhostButton
-import com.daybook.app.ui.components.PrimaryButton
-import com.daybook.app.ui.components.SoftCard
-import com.daybook.app.ui.theme.CardTints
+import com.daybook.app.ui.workout.BeastActionButton
+import com.daybook.app.ui.workout.beast.BeastCard
+import com.daybook.app.ui.theme.AppShapes
+import com.daybook.app.ui.workout.beast.BeastTints
 import com.daybook.app.ui.theme.DaybookColors
 import com.daybook.app.ui.theme.DaybookText
 import com.daybook.app.ui.theme.LocalAccent
@@ -101,42 +111,47 @@ private fun RunnerContent(state: StretchState.Active, onEvent: (StretchEvent) ->
     val step = state.step
     val accent = LocalAccent.current
     val paused = display.paused
+    var showAll by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize().background(BeastPalette.groundBrush())) {
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-                .padding(horizontal = Spacing.screenH).verticalScroll(rememberScrollState()),
+            Modifier.fillMaxSize().navigationBarsPadding().verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "${state.plan.routineName} · ${state.index + 1} of ${state.plan.steps.size}",
-                style = DaybookText.Caption, color = DaybookColors.TextMuted
+            com.daybook.app.ui.workout.beast.BeastHeroHeader(
+                title = step.name,
+                eyebrow = "${state.plan.routineName} · ${state.index + 1} of ${state.plan.steps.size}",
+                subtitle = if (paused) pauseHint(state.pausedBy).ifBlank { null } else null,
+                content = { on ->
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            if (paused) "PAUSED" else when (display.phase) {
+                                StretchLogic.RunnerPhase.SPEAKING -> "LISTEN"
+                                StretchLogic.RunnerPhase.PREP -> "GET READY"
+                                StretchLogic.RunnerPhase.GO -> "GO"
+                            },
+                            style = DaybookText.CardTitle.copy(letterSpacing = 3.sp, fontWeight = FontWeight.ExtraBold),
+                            color = on
+                        )
+                        Text(
+                            StretchLogic.formatClock(display.countdownSec),
+                            style = DaybookText.Hero.copy(fontSize = 104.sp, fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum"),
+                            color = on
+                        )
+                        Text(
+                            "${StretchLogic.formatClock(StretchLogic.routineRemainingSec(state, now))} left in routine",
+                            style = DaybookText.CardTitle.copy(fontFeatureSettings = "tnum"), color = on
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            progress = { StretchLogic.routineProgress(state, now) },
+                            modifier = Modifier.fillMaxWidth().height(8.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(4.dp)),
+                            color = on, trackColor = on.copy(alpha = 0.25f)
+                        )
+                    }
+                }
             )
-            Spacer(Modifier.height(20.dp))
-            Text(
-                step.name, style = DaybookText.ScreenTitle, color = DaybookColors.TextPrimary,
-                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                if (paused) "PAUSED" else when (display.phase) {
-                    StretchLogic.RunnerPhase.SPEAKING -> "LISTEN"
-                    StretchLogic.RunnerPhase.PREP -> "GET READY"
-                    StretchLogic.RunnerPhase.GO -> "GO"
-                },
-                style = DaybookText.CardTitle.copy(letterSpacing = 2.sp, fontWeight = FontWeight.Bold),
-                color = if (paused) DaybookColors.TextMuted else accent
-            )
-            if (paused) {
-                Text(pauseHint(state.pausedBy), style = DaybookText.Caption, color = DaybookColors.TextMuted, textAlign = TextAlign.Center)
-            }
-            Spacer(Modifier.height(16.dp))
-            Text(
-                StretchLogic.formatClock(display.countdownSec),
-                style = DaybookText.Hero.copy(fontSize = 96.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
-                color = if (display.phase == StretchLogic.RunnerPhase.GO && !paused) accent else DaybookColors.TextPrimary
-            )
+            Column(Modifier.padding(horizontal = Spacing.screenH), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height(16.dp))
             if (!step.repeatsLabel.isNullOrBlank()) {
                 Text(step.repeatsLabel, style = DaybookText.CardTitle, color = DaybookColors.TextPrimary)
@@ -149,17 +164,20 @@ private fun RunnerContent(state: StretchState.Active, onEvent: (StretchEvent) ->
                 )
                 Spacer(Modifier.height(8.dp))
             }
+            Spacer(Modifier.height(8.dp))
+            StretchImagesPanel(step.id, thumb = 160.dp, showEmptyHint = false)
+            Spacer(Modifier.height(8.dp))
             StretchLogic.upNext(state)?.let {
                 Text("Up next: $it", style = DaybookText.Caption, color = DaybookColors.TextMuted)
             } ?: Text("Last stretch", style = DaybookText.Caption, color = DaybookColors.TextMuted)
 
             if (state.ttsUnavailable) {
                 Spacer(Modifier.height(16.dp))
-                SoftCard(tint = CardTints.Butter, modifier = Modifier.fillMaxWidth()) {
+                BeastCard(tint = BeastTints.Butter, modifier = Modifier.fillMaxWidth()) {
                     Text(
                         "No text-to-speech voice is available, so names are not spoken. Beeps and on-screen names still work. " +
                             "You can install voice data from the Stretches tab, voice settings.",
-                        style = DaybookText.Caption, color = CardTints.Butter.onFill
+                        style = DaybookText.Caption, color = BeastTints.Butter.onFill
                     )
                 }
             }
@@ -171,16 +189,87 @@ private fun RunnerContent(state: StretchState.Active, onEvent: (StretchEvent) ->
                 GhostButton(text = "Next", onClick = { onEvent(StretchEvent.Next) }, modifier = Modifier.weight(1f))
             }
             Spacer(Modifier.height(12.dp))
-            PrimaryButton(
+            BeastActionButton(
                 text = if (paused) "Resume" else "Pause",
                 onClick = { onEvent(if (paused) StretchEvent.Resume else StretchEvent.Pause(PauseReason.USER)) },
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(12.dp))
+            GhostButton(text = "All stretches", onClick = { showAll = true }, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(8.dp))
             GhostButton(text = "Stop routine", onClick = { onEvent(StretchEvent.Stop) }, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
             GhostButton(text = "Close (keeps running)", onClick = onLeave, modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+    if (showAll) AllStretchesSheet(state, now, onDismiss = { showAll = false })
+}
+
+/** View-only list of every stretch with done / current / upcoming status. Live while open. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AllStretchesSheet(state: StretchState.Active, now: Long, onDismiss: () -> Unit) {
+    val rows = StretchLogic.stepRows(state, now)
+    val sheetSurf = com.daybook.app.ui.workout.beast.LocalBeastSurface.current
+    val accentInk = com.daybook.app.ui.workout.beast.readableOn(sheetSurf.cardBottom, LocalAccent.current, sheetSurf.text)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = com.daybook.app.ui.workout.beast.LocalBeastSurface.current.cardBottom, shape = AppShapes.sheet
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = Spacing.screenH)) {
+            Text(state.plan.routineName, style = DaybookText.SectionTitle, color = DaybookColors.TextPrimary)
+            val doneCount = rows.count { it.status == StretchLogic.RowStatus.DONE }
+            Text(
+                "$doneCount of ${rows.size} done · ${StretchLogic.formatClock(StretchLogic.routineRemainingSec(state, now))} left",
+                style = DaybookText.Caption, color = DaybookColors.TextMuted
+            )
+            Spacer(Modifier.height(8.dp))
+            LinearProgressIndicator(
+                progress = { StretchLogic.routineProgress(state, now) },
+                modifier = Modifier.fillMaxWidth(), color = LocalAccent.current,
+                trackColor = DaybookColors.TextMuted.copy(alpha = 0.25f)
+            )
+            Spacer(Modifier.height(8.dp))
+            LazyColumn(Modifier.weight(1f, fill = false)) {
+                itemsIndexed(rows) { i, r ->
+                    val current = r.status == StretchLogic.RowStatus.CURRENT
+                    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            when (r.status) {
+                                StretchLogic.RowStatus.DONE -> "✓"
+                                StretchLogic.RowStatus.SKIPPED -> "–"
+                                StretchLogic.RowStatus.CURRENT -> "▶"
+                                StretchLogic.RowStatus.UPCOMING -> "${i + 1}"
+                            },
+                            style = DaybookText.CardTitle,
+                            color = if (current) accentInk else DaybookColors.TextMuted,
+                            modifier = Modifier.width(28.dp)
+                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                r.name, style = DaybookText.CardTitle, maxLines = 1,
+                                color = if (r.status == StretchLogic.RowStatus.UPCOMING || current) DaybookColors.TextPrimary else DaybookColors.TextMuted,
+                                fontWeight = if (current) FontWeight.Bold else null
+                            )
+                            if (r.status == StretchLogic.RowStatus.SKIPPED) {
+                                Text("Skipped", style = DaybookText.Caption, color = DaybookColors.TextMuted)
+                            }
+                        }
+                        Text(
+                            if (current && r.countdownSec != null) StretchLogic.formatClock(r.countdownSec)
+                            else StretchLogic.formatDurationLabel(r.durationSec),
+                            style = DaybookText.Caption.copy(fontFeatureSettings = "tnum"),
+                            color = if (current) accentInk else DaybookColors.TextMuted
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            BeastActionButton(text = "Close", onClick = onDismiss, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -196,18 +285,31 @@ private fun pauseHint(reason: PauseReason?): String = when (reason) {
 @Composable
 private fun CompletionContent(state: StretchState.Finished, onDone: () -> Unit) {
     val completed = state.status == RunStatus.COMPLETED
+    val doneSurf = com.daybook.app.ui.workout.beast.LocalBeastSurface.current
+    val doneInk = com.daybook.app.ui.workout.beast.readableOn(doneSurf.ground, LocalAccent.current, doneSurf.text)
     Box(Modifier.fillMaxSize().background(BeastPalette.groundBrush())) {
         Column(
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = Spacing.screenH),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center
         ) {
+            Box(
+                Modifier.size(112.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(androidx.compose.ui.graphics.Brush.radialGradient(listOf(LocalAccent.current.copy(alpha = 0.45f), LocalAccent.current.copy(alpha = 0.06f)))),
+                contentAlignment = Alignment.Center
+            ) {
+                androidx.compose.material3.Icon(
+                    if (completed) com.daybook.app.ui.icons.ModeIcons.Trophy.bold else com.daybook.app.ui.icons.ModeIcons.Stretch.bold,
+                    null, tint = doneInk, modifier = Modifier.size(56.dp)
+                )
+            }
+            Spacer(Modifier.height(18.dp))
             Text(
                 if (completed) "Routine complete" else "Routine stopped",
-                style = DaybookText.ScreenTitle, color = DaybookColors.TextPrimary, textAlign = TextAlign.Center
+                style = DaybookText.ScreenTitle.copy(fontWeight = FontWeight.ExtraBold), color = DaybookColors.TextPrimary, textAlign = TextAlign.Center
             )
             Spacer(Modifier.height(8.dp))
-            Text(state.plan.routineName, style = DaybookText.CardTitle, color = LocalAccent.current)
+            Text(state.plan.routineName, style = DaybookText.CardTitle, color = doneInk)
             Spacer(Modifier.height(20.dp))
             Text(
                 "${state.completed} of ${state.total} stretches done",
@@ -222,7 +324,7 @@ private fun CompletionContent(state: StretchState.Finished, onDone: () -> Unit) 
                 Text("Too short to save to History.", style = DaybookText.Caption, color = DaybookColors.TextMuted)
             }
             Spacer(Modifier.height(32.dp))
-            PrimaryButton(text = "Done", onClick = onDone, modifier = Modifier.fillMaxWidth())
+            BeastActionButton(text = "Done", onClick = onDone, modifier = Modifier.fillMaxWidth())
         }
     }
 }

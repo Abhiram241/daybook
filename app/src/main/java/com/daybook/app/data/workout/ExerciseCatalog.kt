@@ -24,7 +24,11 @@ data class BuiltinExercise(
      *  [id] with the prefix stripped naively, in case the two ever diverge (§3.3.3). */
     val imageId: String,
     /** true -> "<imageId>-start"/"-peak"; false -> "<imageId>-main". */
-    val hasStartPeak: Boolean
+    val hasStartPeak: Boolean,
+    /** RepDB `instructions` — ordered how-to steps (empty when the asset has none). */
+    val howToSteps: List<String> = emptyList(),
+    /** RepDB `tips` — short form cues shown under the steps. */
+    val tips: List<String> = emptyList()
 )
 
 // ------------------------------------------------------------------ RepDB's own wire schema
@@ -48,6 +52,8 @@ internal data class RepDbExercise(
     val primary_muscles: List<String> = emptyList(),
     val is_bodyweight: Boolean = false,
     val image_alias: String? = null,
+    val instructions: List<String> = emptyList(),
+    val tips: List<String> = emptyList(),
     val images: RepDbImages = RepDbImages()
 )
 
@@ -315,7 +321,9 @@ internal fun parseBuiltinCatalog(jsonText: String): List<BuiltinExercise> {
                 equipment = deriveEquipment(ex),
                 trackingMode = deriveTrackingMode(ex),
                 imageId = imageId,
-                hasStartPeak = ex.images.flat != listOf("main")
+                hasStartPeak = ex.images.flat != listOf("main"),
+                howToSteps = ex.instructions.map { it.trim() }.filter { it.isNotEmpty() },
+                tips = ex.tips.map { it.trim() }.filter { it.isNotEmpty() }
             )
         }
         .sortedBy { it.name }

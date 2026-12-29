@@ -1,5 +1,7 @@
 package com.daybook.app.ui.components
 
+import com.daybook.app.ui.theme.Style
+import com.daybook.app.ui.theme.T
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
@@ -38,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.daybook.app.ui.theme.Radius
 import com.daybook.app.ui.theme.DaybookColors
 import androidx.compose.animation.core.snap
 import com.daybook.app.ui.theme.IconButtonSize
@@ -425,8 +428,8 @@ private fun DayCell(
         Box(
             modifier = Modifier
                 .size(width = 38.dp, height = 40.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (selected) accent else androidx.compose.ui.graphics.Color.Transparent),
+                .clip(RoundedCornerShape(Radius.md))
+                .background(if (selected) (if (T.style == Style.Soft || T.style == Style.Terminal || T.style == Style.Neon) T.accent else T.selectedBg) else androidx.compose.ui.graphics.Color.Transparent),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -435,7 +438,7 @@ private fun DayCell(
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
                 ),
                 color = when {
-                    selected -> DaybookColors.OnAccent
+                    selected -> if (T.style == Style.Soft || T.style == Style.Terminal || T.style == Style.Neon) T.onAccent else T.selectedFg
                     // finding 7 — future/dimmed day numbers were TextFaint (3.95:1 dark /
                     // 3.10:1 light) at titleMedium ~16sp SemiBold, barely legible. TextMuted
                     // still clearly de-emphasises them vs TextPrimary but stays readable.
@@ -451,7 +454,7 @@ private fun DayCell(
                 .size(4.dp)
                 .clip(RoundedCornerShape(50))
                 .background(
-                    if (isToday && !selected) accent
+                    if (isToday && !selected) T.accent
                     else androidx.compose.ui.graphics.Color.Transparent
                 )
         )

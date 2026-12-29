@@ -8,6 +8,7 @@ import com.daybook.app.data.model.StretchRoutine
 import com.daybook.app.data.model.StretchRoutineItem
 import com.daybook.app.data.model.StretchRun
 import com.daybook.app.data.model.StretchTombstone
+import com.daybook.app.stretch.StretchLibrary
 import com.daybook.app.stretch.StretchLimits
 import com.daybook.app.stretch.StretchStarters
 import com.daybook.app.stretch.sync.StretchMerge
@@ -38,6 +39,7 @@ data class StretchSlotInput(val stretchId: String, val prepOverrideSeconds: Int?
 class StretchRepository @Inject constructor(
     private val database: AppDatabase,
     @ApplicationContext private val context: Context,
+    val images: StretchImageStore,
 ) {
     private val dao get() = database.stretchDao()
 
@@ -95,6 +97,7 @@ class StretchRepository @Inject constructor(
             dao.upsertTombstone(StretchTombstone(id, StretchTombstone.KIND_STRETCH, now))
             if (parents.isNotEmpty()) dao.touchRoutines(parents, now)
         }
+        images.deleteAll(id)
     }
 
     // ---------------------------------------------------------------- routines
@@ -204,13 +207,60 @@ class StretchRepository @Inject constructor(
         prefs.edit().putBoolean(KEY_SEEDED, true).apply()
     }
 
+    /**
+     * Adds the built-in exercise catalog ([StretchLibrary]) once per catalog version. A stretch is
+     * created only if no library stretch has the same id or normalized name (and its id is not
+     * tombstoned); bundled images are appended only when that exact image is not already there.
+     * Existing stretches keep every field the user edited. Safe on every open.
+     */
+    suspend fun ensureLibrary() {
+        if (prefs.getInt(KEY_LIB_VERSION, 0) >= StretchLibrary.VERSION) return
+        val targets = LinkedHashMap<StretchLibrary.Entry, String>()
+        database.withTransaction {
+            val existing = dao.getStretches()
+            val byId = existing.associateBy { it.id }
+            val byName = LinkedHashMap<String, Stretch>()
+            existing.forEach { byName.putIfAbsent(StretchLibrary.normalize(it.name), it) }
+            val tombstoned = dao.tombstoneIds().toHashSet()
+            var count = existing.size
+            val toInsert = ArrayList<Stretch>()
+            for (e in StretchLibrary.entries) {
+                val match = byId[e.id] ?: byName[StretchLibrary.normalize(e.name)]
+                if (match != null) { targets[e] = match.id; continue }
+                if (e.id in tombstoned || count >= StretchLimits.MAX_STRETCHES) continue
+                toInsert += StretchLimits.sanitize(
+                    Stretch(
+                        id = e.id, name = e.name, durationSeconds = e.durationSeconds, repeats = null, notes = e.notes,
+                        isStarter = true, createdAt = StretchStarters.STARTER_EPOCH, updatedAt = StretchStarters.STARTER_EPOCH,
+                    )
+                )
+                targets[e] = e.id
+                count++
+            }
+            if (toInsert.isNotEmpty()) dao.insertStretchesIgnore(toInsert)
+        }
+        val assets = context.assets
+        val base = System.currentTimeMillis()
+        for ((entry, stretchId) in targets) {
+            entry.images.forEachIndexed { i, name ->
+                runCatching {
+                    val bytes = assets.open("${StretchLibrary.ASSET_DIR}/$name.webp").use { it.readBytes() }
+                    images.addRaw(stretchId, bytes, stamp = base + i)
+                }
+            }
+        }
+        prefs.edit().putInt(KEY_LIB_VERSION, StretchLibrary.VERSION).apply()
+    }
+
     /** Sign-out wipe hook (S5 calls it with the table clear) so the next account seeds afresh. */
     fun resetSeedFlag() {
-        prefs.edit().remove(KEY_SEEDED).apply()
+        prefs.edit().remove(KEY_SEEDED).remove(KEY_LIB_VERSION).apply()
+        images.clearAll()
     }
 
     companion object {
         private const val PREFS = "stretch_prefs"
         const val KEY_SEEDED = "stretch_starters_seeded"
+        const val KEY_LIB_VERSION = "stretch_library_version"
     }
 }

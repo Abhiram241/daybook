@@ -19,10 +19,10 @@ import kotlinx.coroutines.flow.Flow
 interface WorkoutDao {
 
     // ------------------------------------------------------------------------------ sessions
-    @Query("SELECT * FROM workout_sessions WHERE started_at BETWEEN :startMillis AND :endMillis ORDER BY started_at DESC")
+    @Query("SELECT * FROM workout_sessions WHERE started_at BETWEEN :startMillis AND :endMillis ORDER BY started_at DESC, id DESC")
     fun observeSessionsBetween(startMillis: Long, endMillis: Long): Flow<List<WorkoutSession>>
 
-    @Query("SELECT * FROM workout_sessions WHERE status = 'COMPLETED' OR status = 'ACTIVE' ORDER BY started_at DESC LIMIT :limit")
+    @Query("SELECT * FROM workout_sessions WHERE status = 'COMPLETED' OR status = 'ACTIVE' ORDER BY started_at DESC, id DESC LIMIT :limit")
     fun observeRecentSessions(limit: Int): Flow<List<WorkoutSession>>
 
     @Query("SELECT * FROM workout_sessions WHERE status = 'ACTIVE' ORDER BY started_at DESC LIMIT 1")
@@ -149,6 +149,9 @@ interface WorkoutDao {
     // can't clobber a concurrent `setCompletedAt` toggle the way a whole-row `@Update` can.
     @Query("UPDATE workout_sets SET weight_kg = :weightKg WHERE id = :id")
     suspend fun setWeightKg(id: String, weightKg: Float?)
+
+    @Query("UPDATE workout_sets SET set_type = :setType WHERE id = :id")
+    suspend fun setSetType(id: String, setType: String)
 
     @Query("UPDATE workout_sets SET reps = :reps WHERE id = :id")
     suspend fun setReps(id: String, reps: Int?)
@@ -342,6 +345,19 @@ interface WorkoutDao {
 
     @Query("UPDATE workout_sets SET exercise_id = :toId WHERE exercise_id = :fromId")
     suspend fun reassignExerciseIdInSets(fromId: String, toId: String)
+    // ---------------------------------------------------------------- library audit (merge/undo)
+    @Query("SELECT id FROM workout_exercises WHERE exercise_id = :exerciseId")
+    suspend fun blockIdsForExercise(exerciseId: String): List<String>
+
+    @Query("SELECT id FROM workout_sets WHERE exercise_id = :exerciseId")
+    suspend fun setIdsForExercise(exerciseId: String): List<String>
+
+    @Query("UPDATE workout_exercises SET exercise_id = :toId WHERE id IN (:ids)")
+    suspend fun setBlocksExerciseId(ids: List<String>, toId: String)
+
+    @Query("UPDATE workout_sets SET exercise_id = :toId WHERE id IN (:ids)")
+    suspend fun setSetsExerciseId(ids: List<String>, toId: String)
+
 }
 
 /** Plain Room POJO for [WorkoutDao.mostLoggedExercises] — not an @Entity. */

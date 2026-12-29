@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.daybook.app.data.model.ColorTag
 import com.daybook.app.data.model.TaskType
+import com.daybook.app.ui.components.staggeredEnter
 import com.daybook.app.ui.components.*
 import com.daybook.app.ui.icons.Icons
 import com.daybook.app.ui.theme.CardTint
@@ -64,6 +65,20 @@ fun FoodMedScreen(
             title = "Intake",
             subtitle = if (items.size == 1) "1 reminder" else "${items.size} reminders",
             actions = {
+                IntakeFilterButton(
+                    counts = counts,
+                    selectedTypes = selectedTypes,
+                    sort = sort,
+                    showArchived = showArchived,
+                    active = filterActive,
+                    onToggleType = viewModel::toggleType,
+                    onSetSort = viewModel::setSort,
+                    onToggleArchived = viewModel::toggleArchived,
+                    onReset = viewModel::resetFilter
+                )
+                Spacer(Modifier.width(8.dp))
+                HeaderAddPill("Add", "Add reminder", onNavigateToAddFoodMed)
+                Spacer(Modifier.width(8.dp))
                 Avatar(
                     photoPath = profile.photoPath,
                     name = profile.name,
@@ -94,7 +109,7 @@ fun FoodMedScreen(
                         tint = CardTints.resolve(
                             ColorTag.fromNameOrAuto(item.colorTag).name.takeIf { it != "AUTO" }, index
                         ),
-                        modifier = Modifier.animateItem(fadeInSpec = if (rmList) snap() else Motion.medium(), fadeOutSpec = if (rmList) snap() else Motion.fast()),
+                        modifier = Modifier.staggeredEnter(index).animateItem(fadeInSpec = if (rmList) snap() else Motion.medium(), fadeOutSpec = if (rmList) snap() else Motion.fast()),
                         onOpenDetail = { onNavigateToDetail(item.id) },
                         onEdit = { onNavigateToEditFoodMed(item.id) },
                         onArchiveToggle = {
@@ -106,42 +121,6 @@ fun FoodMedScreen(
             }
         }
       }
-
-        // Single-hand reach: the filter/sort opener lives down here in the bottom thumb zone
-        // (bottom-left, mirroring the Add FAB) instead of the old top-right header corner. Left
-        // side keeps it clear of the cards' right-edge 3-dot menus.
-        val fabBottom = (contentPadding.calculateBottomPadding() - IconButtonSize.Fab.dp)
-            .coerceAtLeast(Spacing.lg)
-
-        IntakeFilterButton(
-            counts = counts,
-            selectedTypes = selectedTypes,
-            sort = sort,
-            showArchived = showArchived,
-            active = filterActive,
-            onToggleType = viewModel::toggleType,
-            onSetSort = viewModel::setSort,
-            onToggleArchived = viewModel::toggleArchived,
-            onReset = viewModel::resetFilter,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(
-                    start = Spacing.screenH,
-                    bottom = fabBottom + (IconButtonSize.Fab.dp - IconButtonSize.Lg.dp) / 2
-                )
-        )
-
-        CircleIconButton(
-            icon = MI.Filled.Add,
-            contentDescription = "Add reminder",
-            onClick = onNavigateToAddFoodMed,
-            style = CircleStyle.Solid,
-            size = IconButtonSize.Fab.dp,
-            // v0.5.3 Phase 4 (§4.8) — float the FAB just above the nav (list bottom − FAB height).
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = Spacing.screenH, bottom = fabBottom)
-        )
     }
 }
 
@@ -170,25 +149,7 @@ private fun IntakeFilterButton(
     var open by remember { mutableStateOf(false) }
     val accent = LocalAccent.current
 
-    Box(modifier) {
-        CircleIconButton(
-            icon = DaybookIcons.FilterList,
-            contentDescription = "Filter and sort",
-            onClick = { open = true },
-            style = CircleStyle.Tonal,
-            size = IconButtonSize.Lg.dp
-        )
-        if (active) {
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(2.dp)
-                    .size(9.dp)
-                    .clip(CircleShape)
-                    .background(accent)
-            )
-        }
-    }
+    HeaderFilterButton(onClick = { open = true }, active = active, modifier = modifier)
 
     SortSheet(
         visible = open,
@@ -256,7 +217,7 @@ private fun FoodMedCard(
                 }
                 item.nextText?.let {
                     Spacer(Modifier.height(6.dp))
-                    Text(it, style = DaybookText.Metadata, color = tint.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(it, style = DaybookText.Metadata, color = tint.accentAsText(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Spacer(Modifier.width(8.dp))

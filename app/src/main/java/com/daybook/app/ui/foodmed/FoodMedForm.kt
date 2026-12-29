@@ -1,5 +1,6 @@
 package com.daybook.app.ui.foodmed
 
+import com.daybook.app.ui.theme.themedScreenBg
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -97,7 +98,7 @@ fun FoodMedFormScaffold(
     Column(
         Modifier
             .fillMaxSize()
-            .background(DaybookColors.Bg)
+            .themedScreenBg()
     ) {
         // v0.5.3 Phase 4 (§4.1) — pinned back header; Delete moves into its trailing slot; the
         // headline no longer has its own first list item.
@@ -150,8 +151,8 @@ fun FoodMedFormScaffold(
                 // v0.5.3 Phase 4 (§4.9) — Type now sits above times to match HabitForm.
                 FormGroup("Type") {
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(Spacing.sm)
                     ) {
                         // Journal-as-habit round (B3): JOURNAL is retired as an Intake concept —
                         // kept in the enum only so an old backup's TaskType.valueOf("JOURNAL")
@@ -236,7 +237,7 @@ fun FoodMedFormScaffold(
                     // v0.5.3 item 3: inline Category picker for CUSTOM *and* JOURNAL, on the main form.
                     FormGroup("Category") {
                         if (categories.isNotEmpty()) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                                 items(categories, key = { it }) { name ->
                                     DaybookChip(
                                         label = name,
@@ -254,7 +255,7 @@ fun FoodMedFormScaffold(
                         // input box baseline (the field's label row sits above the box).
                         Row(
                             verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm)
                         ) {
                             DaybookTextField(
                                 value = state.newCategoryDraft,
@@ -298,9 +299,9 @@ fun FoodMedFormScaffold(
                             "Shown instead of “What did you have?” in the reminder and its notification.",
                             style = DaybookText.Caption, color = DaybookColors.TextMuted
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(Spacing.sm))
                         if (prompts.isNotEmpty()) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                                 items(prompts, key = { it }) { msg ->
                                     DaybookChip(
                                         label = msg,
@@ -309,10 +310,10 @@ fun FoodMedFormScaffold(
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(Spacing.sm))
                         }
                         // v0.5.3 Phase 5 (§5.11 / backlog #33) — see the Category row.
-                        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                             DaybookTextField(
                                 value = state.newPromptDraft,
                                 onValueChange = { state.newPromptDraft = it },
@@ -339,7 +340,7 @@ fun FoodMedFormScaffold(
                     FormGroup("Icon") {
                         // v0.5.3 Phase 5 (§5.11, aligning with §5.10) — IconTile + selected accent
                         // ring, matching the card's rounded-square tile (was a circular button).
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                             items(Icons.getCuratedIconSet(), key = { it }) { ic ->
                                 val selected = state.iconKey == ic
                                 Box(
@@ -404,7 +405,7 @@ fun FoodMedFormScaffold(
         StickySaveBar {
             if (!errorMessage.isNullOrBlank()) {
                 Text(errorMessage, style = DaybookText.CardSubtitle, color = DaybookColors.Danger)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(Spacing.sm))
             }
             PrimaryButton(
                 text = saveLabel,

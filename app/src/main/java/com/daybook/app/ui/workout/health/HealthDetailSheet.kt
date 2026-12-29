@@ -62,7 +62,7 @@ fun HealthDetailSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = DaybookColors.Surface,
+        containerColor = com.daybook.app.ui.theme.DaybookColors.SurfaceElevated,
         shape = AppShapes.sheet
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
@@ -320,7 +320,7 @@ fun HealthSessionDetailSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = DaybookColors.Surface,
+        containerColor = com.daybook.app.ui.theme.DaybookColors.SurfaceElevated,
         shape = AppShapes.sheet
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
@@ -363,7 +363,7 @@ fun HealthSessionGroupDetailSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = DaybookColors.Surface,
+        containerColor = com.daybook.app.ui.theme.DaybookColors.SurfaceElevated,
         shape = AppShapes.sheet
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {

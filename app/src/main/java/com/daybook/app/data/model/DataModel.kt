@@ -46,7 +46,11 @@ data class Habit(
     // Empty-string default (not nullable) mirrors `timesJson`/`activeDaysJson` — "no questions
     // configured yet" for a non-Journal habit is indistinguishable from "". Appended so no
     // positional call site breaks. Synced via HabitDef.journalQuestions with @EncodeDefault(NEVER).
-    @ColumnInfo(name = "journal_questions_json", defaultValue = "") val journalQuestionsJson: String = ""
+    @ColumnInfo(name = "journal_questions_json", defaultValue = "") val journalQuestionsJson: String = "",
+    // Theme redesign (DB v42, MIGRATION_41_42): "All day" habit with no reminder time (shows on
+    // Today only). `defaultValue = "0"` matches the migration's `DEFAULT 0`. Synced via
+    // HabitDef.isUntimed with @EncodeDefault(NEVER).
+    @ColumnInfo(name = "is_untimed", defaultValue = "0") val isUntimed: Boolean = false
 )
 
 @Serializable
@@ -481,7 +485,23 @@ data class AppSettings(
     /** Epoch-millis when the current break ends; 0 = no break active. */
     @ColumnInfo(name = "cooldown_until_epoch", defaultValue = "0") val cooldownUntilEpoch: Long = 0L,
     /** v40: epoch-millis when the current break began; 0 = none. Lower bound of the Skipped sweep. */
-    @ColumnInfo(name = "cooldown_started_epoch", defaultValue = "0") val cooldownStartedEpoch: Long = 0L
+    @ColumnInfo(name = "cooldown_started_epoch", defaultValue = "0") val cooldownStartedEpoch: Long = 0L,
+    // ---------------------------------------------------------------------------------------------
+    // Theme redesign (DB v42, MIGRATION_41_42) — DEVICE-LOCAL, not synced / backed up.
+    // ---------------------------------------------------------------------------------------------
+    /** [com.daybook.app.ui.theme.ThemeId] name. 'LEGACY' = the pre-redesign look (existing users);
+     *  fresh installs are written as PARCHMENT by AppSettingsRepository. */
+    @ColumnInfo(name = "theme_id", defaultValue = "LEGACY") val themeId: String = "LEGACY",
+    /** True once the one-time "pick a theme" popup has been shown (fresh installs start true). */
+    @ColumnInfo(name = "theme_onboarding_seen", defaultValue = "0") val themeOnboardingSeen: Boolean = false,
+    /** True once the "Hydration moved to Beast Mode settings" hint has been dismissed. */
+    @ColumnInfo(name = "hydration_moved_hint_seen", defaultValue = "0") val hydrationMovedHintSeen: Boolean = false,
+    // ---------------------------------------------------------------------------------------------
+    // Independent per-mode theming (DB v43, MIGRATION_42_43) — DEVICE-LOCAL, not synced / backed up.
+    // `theme_id` above is Daybook mode's palette; this is Beast Mode's own. "FOLLOW" = "not chosen":
+    // readers fall back to [themeId] (MIGRATION_42_43 copies theme_id in, so upgraders keep today's look).
+    // ---------------------------------------------------------------------------------------------
+    @ColumnInfo(name = "beast_theme_id", defaultValue = "FOLLOW") val beastThemeId: String = "FOLLOW"
 )
 
 /**

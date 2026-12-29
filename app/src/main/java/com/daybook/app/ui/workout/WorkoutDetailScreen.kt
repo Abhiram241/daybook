@@ -36,15 +36,24 @@ import com.daybook.app.ui.components.DaybookChip
 import com.daybook.app.ui.components.EmptyState
 import com.daybook.app.ui.components.GhostButton
 import com.daybook.app.ui.components.SectionHeader
-import com.daybook.app.ui.components.SoftCard
+import com.daybook.app.ui.workout.beast.BeastCard
 import com.daybook.app.ui.components.UndoSnack
 import com.daybook.app.ui.theme.AppShapes
 import com.daybook.app.ui.theme.CardTint
-import com.daybook.app.ui.theme.CardTints
+import com.daybook.app.ui.workout.beast.BeastTints
 import com.daybook.app.ui.theme.DaybookColors
 import com.daybook.app.ui.theme.DaybookText
 import com.daybook.app.ui.theme.Spacing
 import com.daybook.app.ui.workout.beast.BeastPalette
+import com.daybook.app.ui.workout.beast.BeastHeroHeader
+import com.daybook.app.ui.workout.beast.BeastHeroIconButton
+import com.daybook.app.ui.workout.beast.BeastHeroStat
+import com.daybook.app.ui.workout.beast.BeastSectionLabel
+import com.daybook.app.ui.workout.beast.BeastChipBar
+import com.daybook.app.ui.workout.beast.BeastAccentCard
+import com.daybook.app.ui.components.clickableImpl
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import com.daybook.app.ui.workout.beast.BeastText
 import com.daybook.app.ui.workout.beast.RingStat
 import com.daybook.app.ui.workout.beast.StatGridTile
@@ -81,47 +90,53 @@ fun WorkoutDetailScreen(
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(BeastPalette.groundBrush())) {
-        BackHeader(title = state.session?.title ?: state.session?.localDate ?: "Workout", onBack = onNavigateBack) {
-            GhostButton(text = "Edit", onClick = onEdit)
-        }
-        LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = Spacing.screenH)) {
-            item {
-                // §3.2/§4.5 — the same RingStat + StatGridTile hero as the live session screen,
-                // but static (no animation, no live ticker — this is a finished workout).
-                SoftCard(tint = CardTints.Neutral, modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        RingStat(
-                            progress = durationRingProgress(state.session),
-                            ringColor = BeastPalette.hotAccent(),
-                            size = 108.dp,
-                            strokeWidth = 9.dp,
-                            animate = false
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    durationLabel(state.session), style = BeastText.BigNumber.copy(fontSize = 18.sp),
-                                    color = DaybookColors.TextPrimary, maxLines = 1
-                                )
-                                Text("DURATION", style = BeastText.MicroLabel, color = DaybookColors.TextMuted)
-                            }
-                        }
-                        Spacer(Modifier.width(Spacing.lg))
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                            StatGridTile(
-                                icon = com.daybook.app.ui.icons.DaybookIcons.BarChart,
-                                value = formatVolume(state.stats.totalVolumeKg, weightUnit),
-                                label = "Volume",
-                                tint = CardTints.Mint
-                            )
-                            StatGridTile(
-                                icon = com.daybook.app.ui.icons.DaybookIcons.Task,
-                                value = "${state.stats.setCount}",
-                                label = "Sets",
-                                tint = CardTints.SlateBlue
-                            )
+        BeastHeroHeader(
+            title = state.session?.title ?: state.session?.localDate ?: "Workout",
+            eyebrow = "Workout summary",
+            leading = { on ->
+                BeastHeroIconButton(
+                    icon = com.daybook.app.ui.icons.ModeIcons.ChevronLeft.bold,
+                    contentDescription = "Back", onClick = onNavigateBack, onHero = on
+                )
+            },
+            actions = { on ->
+                Box(
+                    Modifier
+                        .heightIn(min = 44.dp)
+                        .clip(AppShapes.pill)
+                        .background(on.copy(alpha = 0.16f))
+                        .clickableImpl(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { onEdit() }
+                        .padding(horizontal = 18.dp),
+                    contentAlignment = Alignment.Center
+                ) { Text("Edit", style = DaybookText.CardTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = on) }
+            },
+            content = { on ->
+                // Static ring + stat plates (finished workout: no animation, no live ticker).
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    RingStat(
+                        progress = durationRingProgress(state.session),
+                        ringColor = on,
+                        trackColor = on.copy(alpha = 0.22f),
+                        size = 104.dp,
+                        strokeWidth = 9.dp,
+                        animate = false
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(durationLabel(state.session), style = BeastText.BigNumber.copy(fontSize = 20.sp), color = on, maxLines = 1)
+                            Text("DURATION", style = BeastText.MicroLabel, color = on.copy(alpha = 0.8f))
                         }
                     }
+                    Spacer(Modifier.width(Spacing.lg))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        BeastHeroStat(formatVolume(state.stats.totalVolumeKg, weightUnit), "Volume", on, Modifier.fillMaxWidth())
+                        BeastHeroStat("${state.stats.setCount}", "Sets", on, Modifier.fillMaxWidth())
+                    }
                 }
+            }
+        )
+        LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = Spacing.screenH)) {
+            item {
+                Spacer(Modifier.height(Spacing.md))
                 if (state.session?.notes?.isNotBlank() == true) {
                     Spacer(Modifier.height(Spacing.md))
                     Text(state.session!!.notes!!, style = DaybookText.CardSubtitle, color = DaybookColors.TextMuted)
@@ -132,11 +147,11 @@ fun WorkoutDetailScreen(
                 // ring+tiles layout; a variable-height chart doesn't belong inside it).
                 if (state.muscleVolume.isNotEmpty()) {
                     Spacer(Modifier.height(Spacing.sm))
-                    SoftCard(tint = CardTints.Neutral, modifier = Modifier.fillMaxWidth()) {
+                    BeastCard(tint = BeastTints.Neutral, modifier = Modifier.fillMaxWidth()) {
                         MuscleVolumeChart(
                             breakdown = state.muscleVolume,
                             weightUnit = weightUnit,
-                            tint = CardTints.Neutral
+                            tint = BeastTints.Neutral
                         )
                     }
                 }
@@ -154,7 +169,7 @@ fun WorkoutDetailScreen(
                     )
                 }
                 Spacer(Modifier.height(Spacing.lg))
-                SectionHeader("Exercises")
+                BeastSectionLabel("Exercises", trailing = "${state.exercises.size}")
                 // [owner feedback, 2026-09-20] — WorkoutDetailScreen's Exercises list had no
                 // filter at all (AddExerciseScreen's picker filter is a separate, pre-existing
                 // thing). Chips scroll with the list, consistent with this screen's all-`item`
@@ -165,25 +180,12 @@ fun WorkoutDetailScreen(
                 }
                 if (presentGroups.size > 1) {
                     Spacer(Modifier.height(Spacing.sm))
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(Spacing.chipGap)
-                    ) {
-                        DaybookChip(
-                            label = "All",
-                            selected = muscleGroupFilter == null,
-                            onClick = { viewModel.setMuscleGroupFilter(null) },
-                            size = ChipSize.Small
-                        )
-                        presentGroups.forEach { g ->
-                            DaybookChip(
-                                label = MuscleGroupLabels[g].orEmpty(),
-                                selected = muscleGroupFilter == g,
-                                onClick = { viewModel.setMuscleGroupFilter(if (muscleGroupFilter == g) null else g) },
-                                size = ChipSize.Small
-                            )
-                        }
-                    }
+                    BeastChipBar(
+                        options = listOf<Pair<MuscleGroup?, String>>(null to "All") +
+                            presentGroups.map { it to MuscleGroupLabels[it].orEmpty() },
+                        selectedKey = muscleGroupFilter,
+                        onSelect = { g -> viewModel.setMuscleGroupFilter(if (g == muscleGroupFilter) null else g) }
+                    )
                 }
                 Spacer(Modifier.height(Spacing.sm))
             }
@@ -200,7 +202,7 @@ fun WorkoutDetailScreen(
                     val info = state.exerciseInfo[block.exerciseId]
                     val tint = muscleTint(info?.primaryMuscle ?: MuscleGroup.OTHER)
                     val blockSets = setsByBlock[block.id].orEmpty()
-                    SoftCard(tint = tint, modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.sm)) {
+                    BeastAccentCard(hue = tint.accent, modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.sm)) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             ExerciseThumbnail(
                                 imageId = info?.imageId,
@@ -215,7 +217,7 @@ fun WorkoutDetailScreen(
                             )
                             Spacer(Modifier.width(Spacing.md))
                             Column(Modifier.weight(1f)) {
-                                Text(info?.name ?: "Exercise", style = DaybookText.CardTitle, color = tint.onFill, maxLines = 1)
+                                Text(info?.name ?: "Exercise", style = DaybookText.CardTitle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = tint.onFill, maxLines = 1)
                                 Spacer(Modifier.height(4.dp))
                                 MusclePill(group = info?.primaryMuscle ?: MuscleGroup.OTHER, tint = tint)
                             }
@@ -228,7 +230,14 @@ fun WorkoutDetailScreen(
                             Spacer(Modifier.height(Spacing.md))
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 blockSets.forEach { s ->
-                                    Text(formatDetailSetLine(s, weightUnit), style = DaybookText.CardSubtitle, color = DaybookColors.TextPrimary)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            Modifier.size(24.dp).clip(androidx.compose.foundation.shape.CircleShape).background(tint.accent.copy(alpha = 0.24f)),
+                                            contentAlignment = Alignment.Center
+                                        ) { Text("${s.setNumber}", style = DaybookText.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = tint.accent) }
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(formatDetailSetLine(s, weightUnit).substringAfter(": "), style = DaybookText.CardSubtitle.copy(fontFeatureSettings = "tnum"), color = DaybookColors.TextPrimary)
+                                    }
                                 }
                             }
                         }

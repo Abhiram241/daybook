@@ -1,5 +1,10 @@
 package com.daybook.app.ui.components
 
+import com.daybook.app.ui.theme.TitleRule
+import com.daybook.app.ui.theme.ThemedTitle
+import com.daybook.app.ui.theme.Style
+import com.daybook.app.ui.theme.T
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -36,12 +41,16 @@ fun ScreenHeader(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .background(com.daybook.app.ui.theme.glassFill(DaybookColors.Bg, com.daybook.app.ui.theme.GlassArea.Headers))
             .padding(start = Spacing.screenH, end = Spacing.screenH, top = statusBarTop + 8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            BigHeadline(title, modifier = Modifier.weight(1f))
+            if (T.style == Style.Terminal || T.style == Style.Neon || T.style == Style.Aurora) {
+                ThemedTitle(title, MaterialTheme.typography.displaySmall, Modifier.weight(1f).padding(top = 8.dp, bottom = 16.dp))
+            } else BigHeadline(title, modifier = Modifier.weight(1f))
             actions()
         }
+        TitleRule()
         if (subtitle != null) {
             Text(
                 subtitle,

@@ -1,8 +1,13 @@
 package com.daybook.app.ui.home
 
+import com.daybook.app.ui.icons.ModeIcons
+import com.daybook.app.ui.theme.controlSurface
+import com.daybook.app.ui.theme.T
+import com.daybook.app.ui.theme.shape
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -11,6 +16,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -35,6 +41,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.repeatOnLifecycle
@@ -103,6 +111,7 @@ fun HomeScreen(
     // Hydration-as-Intake (2026-09-20) — the Today card's tap-to-log dialog. Non-null while open,
     // holding the HomeItem it was opened for (its scheduledEpoch gives the day to log against).
     var hydrationDialogItem by remember { mutableStateOf<HomeItem?>(null) }
+    val showHydrationMovedHint by viewModel.showHydrationMovedHint.collectAsStateWithLifecycle()
     val hydrationGoalMl by viewModel.hydrationGoalMl.collectAsStateWithLifecycle()
     val hydrationUnit by viewModel.hydrationUnit.collectAsStateWithLifecycle()
 
@@ -169,6 +178,8 @@ fun HomeScreen(
     val pending = remember(items) { items.count { it.canComplete || it.canReply || it.canSkip } }
     val habitRatio = remember(items) { ratio(items, isHabit = true) }
     val foodRatio = remember(items) { ratio(items, isHabit = false) }
+    val habitCounts = remember(items) { counts(items, isHabit = true) }
+    val foodCounts = remember(items) { counts(items, isHabit = false) }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
@@ -188,7 +199,13 @@ fun HomeScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize().imePadding(),
             // v0.5.3 Phase 4 (§4.8) — the scaffold PaddingValues straight through.
-            contentPadding = contentPadding,
+            // Extra tail so the last card scrolls fully clear of the floating nav pill.
+            contentPadding = PaddingValues(
+                start = contentPadding.calculateStartPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
+                top = contentPadding.calculateTopPadding(),
+                end = contentPadding.calculateEndPadding(androidx.compose.ui.unit.LayoutDirection.Ltr),
+                bottom = contentPadding.calculateBottomPadding() + 24.dp
+            ),
             verticalArrangement = Arrangement.spacedBy(Spacing.listGap)
         ) {
             // LOGIN_REDESIGN_RISK_FIX_PLAN.md Phase 4 (S-1) — a wedged/errored sync used to be
@@ -215,35 +232,50 @@ fun HomeScreen(
             }
             if (cooldownActive && !cooldownBannerDismissed) {
                 item(key = "cooldown_banner") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .clip(MaterialTheme.shapes.medium)
-                            .background(MaterialTheme.colorScheme.secondaryContainer)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    SettingsCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.md),
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.iconGap),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SettingsIconTile(ModeIcons.Bell.current())
+                            Column(Modifier.weight(1f)) {
+                                Text("Notification break active", style = DaybookText.CardTitle, color = T.textPrimary)
+                                Text(
+                                    "Reminders are paused. End the break in Settings.",
+                                    style = DaybookText.Caption,
+                                    color = T.textSecondary
+                                )
+                            }
+                            androidx.compose.material3.IconButton(onClick = { cooldownBannerDismissed = true }) {
+                                androidx.compose.material3.Icon(
+                                    imageVector = MI.Default.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = DaybookColors.TextMuted
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            // Plan §7.3 — one-time hint for users who had the Today hydration row.
+            if (showHydrationMovedHint) {
+                item {
+                    com.daybook.app.ui.components.SoftCard(
+                        tint = CardTints.Neutral,
+                        onClick = { viewModel.dismissHydrationMovedHint() },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "Notification break active",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                            Text(
-                                "Reminders are paused. End the break in Settings.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
-                            )
-                        }
-                        androidx.compose.material3.IconButton(onClick = { cooldownBannerDismissed = true }) {
-                            androidx.compose.material3.Icon(
-                                imageVector = MI.Default.Close,
-                                contentDescription = "Dismiss",
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
+                        androidx.compose.material3.Text(
+                            "Hydration moved to the Health tab",
+                            style = com.daybook.app.ui.theme.DaybookText.CardTitle,
+                            color = CardTints.Neutral.onFill
+                        )
+                        androidx.compose.material3.Text(
+                            "Log water from Beast Mode › Health. Your reminder still works. Tap to dismiss.",
+                            style = com.daybook.app.ui.theme.DaybookText.Caption,
+                            color = CardTints.Neutral.onFillMuted
+                        )
                     }
                 }
             }
@@ -258,44 +290,42 @@ fun HomeScreen(
                 )
             }
             item {
-                Spacer(Modifier.height(4.dp))
-                SectionHeader("Your progress")
+                Spacer(Modifier.height(Spacing.xs))
+                SettingsSectionLabel("Your progress")
                 Row(
                     Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                     horizontalArrangement = Arrangement.spacedBy(Spacing.listGap)
                 ) {
-                    ProgressCard("Habits", Icons.RUN, habitRatio, habitStreak, showStreaks, CardTints.Mint, Modifier.weight(1f).fillMaxHeight())
-                    ProgressCard("Intake", Icons.MEDICATION, foodRatio, foodMedStreak, showStreaks, CardTints.Peach, Modifier.weight(1f).fillMaxHeight())
+                    ProgressCard("Habits", Icons.RUN, habitRatio, habitCounts, habitStreak, showStreaks, CardTints.Mint, Modifier.weight(1f).fillMaxHeight())
+                    ProgressCard("Intake", Icons.MEDICATION, foodRatio, foodCounts, foodMedStreak, showStreaks, CardTints.Peach, Modifier.weight(1f).fillMaxHeight())
                 }
             }
             item {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(Spacing.xs))
                 val filterActive = typeFilter.isNotEmpty() || showResolved
-                SectionHeader(
-                    title = "Reminders",
-                    trailing = {
-                        Box {
-                            CircleIconButton(
-                                icon = DaybookIcons.FilterList,
-                                contentDescription = "Filter reminders",
-                                onClick = { remindersFilterOpen = true },
-                                // v0.5.3 Phase 4 (§4.7) — was 36; Lg to match Habits/Intake.
-                                size = IconButtonSize.Lg.dp
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    SettingsSectionLabel("Reminders", modifier = Modifier.weight(1f))
+                    Box {
+                        CircleIconButton(
+                            icon = DaybookIcons.FilterList,
+                            contentDescription = "Filter reminders",
+                            onClick = { remindersFilterOpen = true },
+                            size = IconButtonSize.Lg.dp
+                        )
+                        if (filterActive) {
+                            Box(
+                                Modifier.align(Alignment.TopEnd).padding(2.dp).size(9.dp)
+                                    .clip(CircleShape).background(LocalAccent.current)
                             )
-                            if (filterActive) {
-                                Box(
-                                    Modifier.align(Alignment.TopEnd).padding(2.dp).size(9.dp)
-                                        .clip(CircleShape).background(LocalAccent.current)
-                                )
-                            }
                         }
                     }
-                )
+                }
             }
 
             if (visibleItems.isEmpty()) {
                 item {
                     val filtered = (typeFilter.isNotEmpty() || showResolved) && items.isNotEmpty()
+                    SettingsCard {
                     EmptyState(
                         icon = Icons.getIcon(Icons.CHECK_CIRCLE),
                         title = if (filtered) "Nothing here" else "All caught up",
@@ -303,6 +333,7 @@ fun HomeScreen(
                         // v0.5.3 Phase 5 (§5.4) — curated glyph in a neutral tile, not a Mint one.
                         tint = CardTints.Neutral
                     )
+                    }
                 }
             } else {
               var precedingCount = 0
@@ -502,23 +533,29 @@ private fun HomeHeader(
             .padding(start = Spacing.screenH, end = Spacing.screenH, top = statusBarTop + Spacing.headerInset, bottom = Spacing.listTop)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+            // Greeting wraps to up to 2 lines (never an ellipsis on the name); the switch + avatar keep their width.
+            Column(Modifier.weight(1f).widthIn(min = 120.dp)) {
                 // rec 2 (H1) — MINIMAL tone yields an empty string; skip the row entirely.
                 if (greeting.isNotBlank()) {
                     Text(
                         greeting,
                         style = DaybookText.CardTitle,
                         color = DaybookColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 2,
+                        overflow = TextOverflow.Clip
                     )
                 }
                 Text(
                     dateLabel,
                     style = DaybookText.Metadata,
-                    color = DaybookColors.TextMuted
+                    color = DaybookColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            Spacer(Modifier.width(8.dp))
+            com.daybook.app.ui.components.ModeSwitch()
+            Spacer(Modifier.width(10.dp))
             Avatar(
                 photoPath = profile.photoPath,
                 name = profile.name,
@@ -528,9 +565,39 @@ private fun HomeHeader(
         }
         // rec 2 (H4) — HIDDEN drops the BigHeadline and its top spacing.
         if (showHero) {
-            BigHeadline(text = heroText, style = DaybookText.Hero)
+            val heroNum = heroText.takeWhile { it.isDigit() }.toIntOrNull()
+            if (heroNum != null) {
+                // Count-up/down on the leading number ("3 left today"); the suffix stays static.
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)
+                ) {
+                    com.daybook.app.ui.components.AnimatedCounter(
+                        value = heroNum,
+                        style = DaybookText.Hero,
+                        color = DaybookColors.TextPrimary
+                    )
+                    Text(
+                        heroText.dropWhile { it.isDigit() },
+                        style = DaybookText.Hero,
+                        color = DaybookColors.TextPrimary
+                    )
+                }
+            } else {
+                androidx.compose.animation.AnimatedContent(
+                    targetState = heroText,
+                    transitionSpec = { androidx.compose.animation.fadeIn(Motion.medium()) togetherWith androidx.compose.animation.fadeOut(Motion.fast()) },
+                    label = "heroText"
+                ) { t -> BigHeadline(text = t, style = DaybookText.Hero) }
+            }
         }
     }
+}
+
+/** (done, total) for the progress cards' "3 of 5" caption; same completeness rule as [ratio]. */
+private fun counts(items: List<HomeItem>, isHabit: Boolean): Pair<Int, Int> {
+    val group = items.filter { it.isHabit == isHabit }
+    return group.count { it.statusLabel != null && it.statusLabel != MISSED_LABEL } to group.size
 }
 
 private fun ratio(items: List<HomeItem>, isHabit: Boolean): Float {
@@ -554,13 +621,15 @@ private fun ProgressCard(
     title: String,
     iconKey: String,
     progress: Float,
+    counts: Pair<Int, Int>,
     streak: Int,
     showStreak: Boolean,
     tint: CardTint,
     modifier: Modifier = Modifier
 ) {
+    val card = CardTints.Neutral
     SoftCard(
-        tint = tint,
+        tint = card,
         modifier = modifier
             .heightIn(min = ProgressCardHeight)
             .semantics {
@@ -571,40 +640,34 @@ private fun ProgressCard(
         Column(Modifier.fillMaxHeight()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconTile(icon = Icons.getIcon(iconKey), tint = tint, size = IconButtonSize.Md.dp)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    title,
-                    style = DaybookText.CardTitle,
-                    color = tint.onFill,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(Modifier.height(14.dp))
-            // v0.5.3 Phase 4 (§4.10) — no `color` override: the card-internal bar uses `tint.accent`
-            // so Habits (Mint) and Intake (Peach) read as different colours, not both LocalAccent.
-            PastelProgressBar(progress = progress, tint = tint)
-            Spacer(Modifier.weight(1f))
-            // Value + streak row: fixed height so it never changes when the pill is absent.
-            Row(
-                modifier = Modifier.heightIn(min = StreakSlotHeight),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("${(progress * 100).toInt()}%", style = DaybookText.CardTitle, color = tint.onFill)
                 Spacer(Modifier.weight(1f))
-                // v0.5.1 §I-UI: Opus keyed habitStreak / foodMedStreak to the selected date, so a
-                // past empty day now yields 0 and the pill vanishes; a past day inside a real run
-                // shows that run. StreakSlotHeight (36.dp) keeps both cards equal height whether or
-                // not the pill is present — re-checked now the pill toggles far more often.
                 if (streak > 0 && showStreak) {
                     StatPill(
-                        icon = DaybookIcons.Flame,
+                        icon = ModeIcons.Flame.current(),
                         value = "$streak",
                         label = if (streak == 1) "day" else "days",
                         tint = tint,
                         contentDescription = "$streak day streak"
                     )
                 }
+            }
+            Spacer(Modifier.height(Spacing.md))
+            Text(title, style = DaybookText.CardTitle, color = card.onFill, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (counts.second == 0) "Nothing today" else "${counts.first} of ${counts.second} done",
+                style = DaybookText.Caption,
+                color = card.onFillMuted
+            )
+            Spacer(Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PastelProgressBar(progress = progress, tint = tint, modifier = Modifier.weight(1f), height = 8.dp, color = tint.accent)
+                Spacer(Modifier.width(Spacing.sm))
+                com.daybook.app.ui.components.AnimatedCounter(
+                    value = (progress * 100).toInt(),
+                    style = DaybookText.Metadata,
+                    color = card.onFillMuted,
+                    format = { "$it%" }
+                )
             }
         }
     }
@@ -616,12 +679,27 @@ private fun ProgressCard(
  */
 @Composable
 private fun ReminderSectionLabel(label: String, count: Int) {
-    Text(
-        "${label.uppercase()} · $count",
-        style = DaybookText.Metadata,
-        color = DaybookColors.TextMuted,
-        modifier = Modifier.padding(top = Spacing.xs, bottom = Spacing.xs)
-    )
+    Row(
+        Modifier.fillMaxWidth().padding(start = 6.dp, top = Spacing.sm, bottom = Spacing.xs),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            label.uppercase(),
+            style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold),
+            color = DaybookColors.TextMuted
+        )
+        Spacer(Modifier.width(Spacing.sm))
+        Text(
+            "$count",
+            style = DaybookText.Metadata,
+            color = DaybookColors.TextPrimary,
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(DaybookColors.SurfaceElevated)
+                .border(1.dp, DaybookColors.Border, CircleShape)
+                .padding(horizontal = 8.dp, vertical = 1.dp)
+        )
+    }
 }
 
 @Composable
@@ -677,8 +755,9 @@ private fun ReminderCard(
     // Keyboard-cover bug — focusing a field in the inline reply reveals the WHOLE card (send
     // button, trigger-flag row, suspected-food field) above the keyboard, not just the field.
     var replyHasFocus by remember(item.id) { mutableStateOf(false) }
+    val card = CardTints.Neutral
     SoftCard(
-        tint = tint,
+        tint = card,
         onClick = onOpen,
         modifier = modifier
             .fillMaxWidth()
@@ -689,9 +768,9 @@ private fun ReminderCard(
             IconTile(icon = Icons.getIcon(item.iconKey), tint = tint, contentDescription = item.title)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(item.title, style = DaybookText.CardTitle, color = tint.onFill, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.title, style = DaybookText.CardTitle, color = card.onFill, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 item.subtitle?.let {
-                    Text(it, style = DaybookText.CardSubtitle, color = tint.onFillMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(it, style = DaybookText.CardSubtitle, color = card.onFillMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 // UX overhaul item 7 — one lightened meta line: time, then any recorded FOOD
                 // detail (red-flag / suspected food / outside food) folded in and truncated.
@@ -714,10 +793,10 @@ private fun ReminderCard(
                     androidx.compose.material3.Icon(
                         DaybookIcons.AlarmClock,
                         contentDescription = null,
-                        tint = tint.onFillMuted,
+                        tint = card.onFillMuted,
                         modifier = Modifier.size(13.dp)
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(Spacing.xs))
                     if (flagDot != null) {
                         Box(Modifier.size(7.dp).clip(CircleShape).background(flagDot))
                         Spacer(Modifier.width(5.dp))
@@ -725,19 +804,19 @@ private fun ReminderCard(
                     Text(
                         (listOf(item.scheduledTime) + metaExtra).joinToString(" · "),
                         style = DaybookText.Metadata,
-                        color = tint.onFillMuted,
+                        color = card.onFillMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(Spacing.sm))
             when {
                 backfillBlocked -> {
                     Text(
                         "Loading this month…",
                         style = DaybookText.Metadata,
-                        color = tint.onFillMuted,
+                        color = card.onFillMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.widthIn(max = 110.dp)
@@ -756,13 +835,13 @@ private fun ReminderCard(
                         TextLink(
                             item.statusLabel,
                             onClick = { if (editable) editEntry() else onUndo() },
-                            color = if (item.statusLabel == MISSED_LABEL) tint.onFillMuted else tint.accent
+                            color = if (item.statusLabel == MISSED_LABEL) card.onFillMuted else tint.accentAsText()
                         )
                     } else {
                         Text(
                             item.statusLabel,
                             style = DaybookText.ButtonLabel,
-                            color = if (item.statusLabel == MISSED_LABEL) tint.onFillMuted else tint.accent
+                            color = if (item.statusLabel == MISSED_LABEL) card.onFillMuted else tint.accentAsText()
                         )
                     }
                     // Without this the resolved card renders no "…" trigger at all, so the sheet's
@@ -826,7 +905,7 @@ private fun ReminderCard(
                     Text(
                         "Upcoming",
                         style = DaybookText.Metadata,
-                        color = tint.onFillMuted,
+                        color = card.onFillMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.widthIn(max = 110.dp)
@@ -858,10 +937,10 @@ private fun ReminderCard(
                         label = null,
                         placeholder = NotificationUtils.resolvePrompt(item.promptMessage),
                         singleLine = true,
-                        tint = tint,
+                        tint = card,
                         modifier = Modifier.weight(1f)
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(Spacing.sm))
                     CircleIconButton(
                         icon = DaybookIcons.Send,
                         contentDescription = "Log",
@@ -886,19 +965,19 @@ private fun ReminderCard(
                 if (item.isFood) {
                     Spacer(Modifier.height(10.dp))
                     // v0.5.3 Phase 5 (§5.9) — small "Trigger flag" label, matching RespondScreen.
-                    Text("Trigger flag", style = DaybookText.Metadata, color = tint.onFillMuted)
+                    Text("Trigger flag", style = DaybookText.Metadata, color = card.onFillMuted)
                     Spacer(Modifier.height(6.dp))
                     RedFlagPicker(selected = flagDraft, onSelect = { flagDraft = it })
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(Spacing.sm))
                     DaybookTextField(
                         value = suspectedDraft,
                         onValueChange = { suspectedDraft = it },
                         label = null,
                         placeholder = "Suspected trigger food (optional)",
                         singleLine = true,
-                        tint = tint
+                        tint = card
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(Spacing.sm))
                     DaybookChip(
                         label = "Outside food",
                         selected = outsideDraft,

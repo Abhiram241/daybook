@@ -1,6 +1,7 @@
 package com.daybook.app.ui.workout
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,11 +32,11 @@ import com.daybook.app.data.workout.MuscleGroup
 import com.daybook.app.data.workout.MuscleGroupLabels
 import com.daybook.app.ui.components.BackHeader
 import com.daybook.app.ui.components.DaybookTextField
-import com.daybook.app.ui.components.PrimaryButton
+import com.daybook.app.ui.workout.BeastActionButton
 import com.daybook.app.ui.components.SectionHeader
 import com.daybook.app.ui.components.SortOption
 import com.daybook.app.ui.components.SortSheet
-import com.daybook.app.ui.components.StickySaveBar
+import com.daybook.app.ui.workout.beast.BeastStickyBar
 import com.daybook.app.ui.theme.DaybookColors
 import com.daybook.app.ui.theme.DaybookText
 import com.daybook.app.ui.theme.Spacing
@@ -59,9 +60,12 @@ fun ExerciseFormScreen(
     // recomposition while `state.done` stays true; an effect only fires once per flip.
     LaunchedEffect(state.done) { if (state.done) onNavigateBack() }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(com.daybook.app.ui.workout.beast.BeastPalette.groundBrush())) {
         Column(Modifier.fillMaxSize()) {
-            BackHeader(title = if (state.isEdit) "Edit exercise" else "New exercise", onBack = onNavigateBack)
+            BeastScreenHero(
+                title = if (state.isEdit) "Edit exercise" else "New exercise",
+                eyebrow = "Exercise library", onBack = onNavigateBack
+            )
             ExerciseDetailsForm(
                 name = state.name,
                 primaryMuscle = state.primaryMuscle,
@@ -71,15 +75,17 @@ fun ExerciseFormScreen(
                 onMuscleChange = viewModel::setPrimaryMuscle,
                 onEquipmentChange = viewModel::setEquipment,
                 onTrackingModeChange = viewModel::setTrackingMode,
+                howTo = state.howTo,
+                onHowToChange = viewModel::setHowTo,
                 modifier = Modifier.fillMaxSize()
             )
         }
-        StickySaveBar(modifier = Modifier.align(Alignment.BottomCenter).imePadding()) {
+        BeastStickyBar(modifier = Modifier.align(Alignment.BottomCenter).imePadding()) {
             if (state.rejectedMessage != null) {
                 Text(state.rejectedMessage!!, style = DaybookText.Caption, color = DaybookColors.Danger)
                 Spacer(Modifier.height(8.dp))
             }
-            PrimaryButton(
+            BeastActionButton(
                 text = "Save",
                 onClick = viewModel::save,
                 enabled = state.name.isNotBlank() && !state.busy
@@ -107,6 +113,9 @@ fun ExerciseDetailsForm(
     onEquipmentChange: (Equipment) -> Unit,
     onTrackingModeChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    // Optional "How to" text (one step per line). Null callback hides the field (review flow).
+    howTo: String = "",
+    onHowToChange: ((String) -> Unit)? = null,
     // Item 1 — the review flow's sticky bar (Skip/Next) already reserves the bottom clearance a
     // save bar would; the plain form screen still needs the 140dp room its own `StickySaveBar`
     // wants. Same clearance either way in practice, but named so each caller states its own intent.
@@ -132,6 +141,18 @@ fun ExerciseDetailsForm(
             PickerRow("Primary muscle", MuscleGroupLabels[primaryMuscle].orEmpty()) { showMuscleSheet = true }
             PickerRow("Equipment", EquipmentLabels[equipment].orEmpty()) { showEquipmentSheet = true }
             PickerRow("Tracking", TRACKING_MODE_LABELS[trackingMode].orEmpty()) { showModeSheet = true }
+            if (onHowToChange != null) {
+                Spacer(Modifier.height(16.dp))
+                SectionHeader("How to")
+                DaybookTextField(
+                    value = howTo,
+                    onValueChange = onHowToChange,
+                    label = "Instructions",
+                    placeholder = "One step per line. Leave blank to use built-in steps if available.",
+                    singleLine = false,
+                    minLines = 4
+                )
+            }
         }
     }
 

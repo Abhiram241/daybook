@@ -27,6 +27,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.daybook.app.data.model.ColorTag
 import com.daybook.app.data.model.HabitType
+import com.daybook.app.ui.components.staggeredEnter
 import com.daybook.app.ui.components.*
 import com.daybook.app.ui.icons.Icons
 import com.daybook.app.ui.theme.AppShapes
@@ -66,6 +67,20 @@ fun RoutinesScreen(
             title = "Habits",
             subtitle = if (showArchived) "${habits.size} habits" else "${habits.size} active",
             actions = {
+                HabitFilterButton(
+                    sort = sort,
+                    showArchived = showArchived,
+                    active = filterActive,
+                    selectedTypes = typeFilter,
+                    typeCounts = typeCounts,
+                    onToggleType = viewModel::toggleType,
+                    onSetSort = viewModel::setSort,
+                    onToggleArchived = viewModel::toggleArchived,
+                    onReset = viewModel::resetFilter
+                )
+                Spacer(Modifier.width(8.dp))
+                HeaderAddPill("Add", "Add habit", onNavigateToAddHabit)
+                Spacer(Modifier.width(8.dp))
                 Avatar(
                     photoPath = profile.photoPath,
                     name = profile.name,
@@ -99,7 +114,7 @@ fun RoutinesScreen(
                         tint = CardTints.resolve(
                             ColorTag.fromNameOrAuto(habit.colorTag).name.takeIf { it != "AUTO" }, index
                         ),
-                        modifier = Modifier.animateItem(fadeInSpec = if (rmList) snap() else Motion.medium(), fadeOutSpec = if (rmList) snap() else Motion.fast()),
+                        modifier = Modifier.staggeredEnter(index).animateItem(fadeInSpec = if (rmList) snap() else Motion.medium(), fadeOutSpec = if (rmList) snap() else Motion.fast()),
                         onOpen = { onNavigateToDetail(habit.id) },
                         onEdit = { onNavigateToEditHabit(habit.id) },
                         onArchiveToggle = {
@@ -114,43 +129,6 @@ fun RoutinesScreen(
             }
         }
       }
-
-        // Single-hand reach: the filter/sort opener lives down here in the bottom thumb zone
-        // (bottom-left, mirroring the Add FAB) instead of the old top-right header corner. Left
-        // side keeps it clear of the cards' right-edge 3-dot menus.
-        val fabBottom = (contentPadding.calculateBottomPadding() - IconButtonSize.Fab.dp)
-            .coerceAtLeast(Spacing.lg)
-
-        HabitFilterButton(
-            sort = sort,
-            showArchived = showArchived,
-            active = filterActive,
-            selectedTypes = typeFilter,
-            typeCounts = typeCounts,
-            onToggleType = viewModel::toggleType,
-            onSetSort = viewModel::setSort,
-            onToggleArchived = viewModel::toggleArchived,
-            onReset = viewModel::resetFilter,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(
-                    start = Spacing.screenH,
-                    bottom = fabBottom + (IconButtonSize.Fab.dp - IconButtonSize.Lg.dp) / 2
-                )
-        )
-
-        CircleIconButton(
-            icon = MI.Filled.Add,
-            contentDescription = "Add habit",
-            onClick = onNavigateToAddHabit,
-            style = CircleStyle.Solid,
-            size = IconButtonSize.Fab.dp,
-            // v0.5.3 Phase 4 (§4.8) — the scaffold list padding already reserves nav + FAB
-            // clearance; float the FAB just above the nav (list bottom − FAB height).
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = Spacing.screenH, bottom = fabBottom)
-        )
     }
 }
 
@@ -170,25 +148,7 @@ private fun HabitFilterButton(
     var open by remember { mutableStateOf(false) }
     val accent = LocalAccent.current
 
-    Box(modifier) {
-        CircleIconButton(
-            icon = DaybookIcons.FilterList,
-            contentDescription = "Filter and sort",
-            onClick = { open = true },
-            style = CircleStyle.Tonal,
-            size = IconButtonSize.Lg.dp
-        )
-        if (active) {
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(2.dp)
-                    .size(9.dp)
-                    .clip(CircleShape)
-                    .background(accent)
-            )
-        }
-    }
+    HeaderFilterButton(onClick = { open = true }, active = active, modifier = modifier)
 
     SortSheet(
         visible = open,
@@ -297,6 +257,7 @@ private fun HabitCard(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .clip(AppShapes.pill)
+                                .heightIn(min = com.daybook.app.ui.theme.StateTokens.minTouch)
                                 .clickableImpl(remember { MutableInteractionSource() }) {
                                     onStartStreakAt(
                                         java.time.LocalDate.now()
@@ -311,7 +272,7 @@ private fun HabitCard(
                                 tint = tint.accent, modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text("Start", style = DaybookText.ButtonLabel, color = tint.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Start", style = DaybookText.ButtonLabel, color = tint.accentAsText(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     // Task C (Phase 8) — Ongoing habit, running: the inclusive day count + a muted
@@ -329,7 +290,7 @@ private fun HabitCard(
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 if (habit.streakDays == 1) "1 day" else "${habit.streakDays} days",
-                                style = DaybookText.Metadata, color = tint.accent, maxLines = 1,
+                                style = DaybookText.Numeral, color = tint.accentAsText(), maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (habit.streakLongest > 0) {
@@ -343,7 +304,10 @@ private fun HabitCard(
                         }
                     }
                     else -> {
-                        if (habit.times.isNotEmpty()) {
+                        if (habit.isUntimed) {
+                            Spacer(Modifier.height(6.dp))
+                            TimeTag("All day")
+                        } else if (habit.times.isNotEmpty()) {
                             Spacer(Modifier.height(6.dp))
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -358,7 +322,7 @@ private fun HabitCard(
                         }
                         habit.nextText?.let {
                             Spacer(Modifier.height(6.dp))
-                            Text(it, style = DaybookText.Metadata, color = tint.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(it, style = DaybookText.Metadata, color = tint.accentAsText(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

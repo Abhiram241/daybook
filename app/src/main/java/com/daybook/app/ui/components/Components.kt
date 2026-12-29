@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -57,7 +58,17 @@ import com.daybook.app.ui.theme.DaybookText
 import com.daybook.app.ui.theme.LocalAccent
 import com.daybook.app.ui.theme.LocalReduceMotion
 import com.daybook.app.ui.theme.Motion
+import com.daybook.app.ui.theme.active
+import com.daybook.app.ui.theme.tintAlpha
 import com.daybook.app.ui.theme.Spacing
+import com.daybook.app.ui.theme.StateTokens
+import com.daybook.app.ui.theme.Style
+import com.daybook.app.ui.theme.T
+import com.daybook.app.ui.theme.SectionTitle
+import com.daybook.app.ui.theme.neonTube
+import com.daybook.app.ui.theme.paneRim
+import com.daybook.app.ui.theme.panel
+import com.daybook.app.ui.theme.pressFx
 
 /** The one card primitive. */
 @Composable
@@ -72,7 +83,7 @@ fun SoftCard(
     borderColor: Color = DaybookColors.Border,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val CardShape = AppShapes.card
+    val CardShape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     // rec 4 — swap the spec feeding the scale for snap() (the graphicsLayer itself is untouched;
@@ -92,27 +103,33 @@ fun SoftCard(
     // The lambda-taking graphicsLayer defers its reads to the draw phase and doesn't
     // recompose; applying it unconditionally keeps the modifier chain a constant length
     // (a conditional swap rebuilt the coordinator chain twice per tap — REV-29).
-    val scaleMod = Modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+    val themed = T.style != Style.Classic
+    val scaleMod = if (themed) Modifier.pressFx(pressed && onClick != null, CardShape)
+    else Modifier.graphicsLayer { scaleX = scale; scaleY = scale }
 
-    // clip = false here: the single .clip(CardShape) below already clips content to the
-    // shape in every case (including elevation == 0, where there's no shadow modifier).
-    // v0.5.3 Phase 7 (#40) — cap the shadow radius at 2.dp. On API 26–27 the elevation
-    // shadow ignores ambient/spot colour and renders a flat black projection; stacked cards
-    // with a larger radius produce a "muddy halo" between them. Every current caller passes
-    // elevation 0.dp or the 1.dp default, so this is a no-op guard that bounds the worst case.
-    val shadowElevation = elevation.coerceAtMost(2.dp)
-    val shadowMod = if (shadowElevation > 0.dp) {
-        Modifier.shadow(shadowElevation, CardShape, clip = false, ambientColor = Color.Black.copy(0.35f), spotColor = Color.Black.copy(0.35f))
-    } else Modifier
+    // Plan Phase 3 — elevation is tonal now (fill + hairline), not a drop shadow: shadows render
+    // as a flat black halo on API 26-27 and muddy stacked cards. `elevation` is kept for source
+    // compatibility; a positive value only steps the border one notch toward the text colour.
+    val focused by interaction.collectIsFocusedAsState()
+    val customBorder = borderColor != DaybookColors.Border
+    // Glass: Classic cards turn translucent (readability-floored); the themed glassy panels already are, so no double treatment.
+    val glass = com.daybook.app.ui.theme.LocalGlass.current
+    val glassCardAlpha = if (glass.active(com.daybook.app.ui.theme.GlassArea.Cards)) maxOf(glass.tintAlpha(false), 0.7f) else 1f
+    val edge = if (focused && onClick != null) T.accent else borderColor
+    val edgeWidth = if (focused && onClick != null) StateTokens.focusRing else 1.dp
+    // Tube's categories each draw a card their own way (frosted glass, paper, soft tonal, lit tube, hairline).
+    // Classic stays a flat tonal card; everything else is the theme's panel with only a whisper of the tint.
+    val surfaceMod = if (themed) {
+        Modifier.panel(CardShape).drawBehind { drawRect(tint.accent.copy(alpha = 0.04f)) }
+    } else Modifier.clip(CardShape).drawBehind { drawRect(fill.copy(alpha = fill.alpha * glassCardAlpha)) }
 
     Column(
         modifier = modifier
             .then(scaleMod)
-            .then(shadowMod)
+            .then(surfaceMod)
             .clip(CardShape)
-            // F-094: the animated fill is read in the draw phase only (no recomposition per frame).
-            .drawBehind { drawRect(fill) }
-            .border(1.dp, borderColor, CardShape)
+            // Classic gets a hairline edge too (soft card + hairline, matching the Settings kit).
+            .then(if (focused && onClick != null || customBorder || !themed) Modifier.border(edgeWidth, edge, CardShape) else Modifier)
             .then(clickMod)
             .padding(contentPadding),
         content = content
@@ -127,6 +144,31 @@ internal fun Modifier.clickableImpl(
     indication = null,
     onClick = onClick
 )
+
+/** [clickableImpl] with an accessibility [role] (Button, RadioButton, ...). */
+internal fun Modifier.clickableRole(
+    interaction: MutableInteractionSource,
+    role: Role,
+    onClick: () -> Unit
+): Modifier = this.clickable(
+    interactionSource = interaction,
+    indication = null,
+    role = role,
+    onClick = onClick
+)
+
+/**
+ * Plan Phase 3 — visible keyboard / D-pad focus. The app draws its own press feedback instead of
+ * ripples, so focus needs its own cue: an accent ring in the control's own [shape].
+ */
+@Composable
+internal fun Modifier.focusRing(
+    interaction: MutableInteractionSource,
+    shape: androidx.compose.ui.graphics.Shape
+): Modifier {
+    val focused by interaction.collectIsFocusedAsState()
+    return if (focused) this.border(StateTokens.focusRing, LocalAccent.current, shape) else this
+}
 
 // A5 (§3.6.1 a) — the long-press-capable twin of clickableImpl. Same "no indication" rule: the
 // app draws its own press feedback (scale/tint), it never uses the Material ripple.
@@ -160,7 +202,8 @@ fun CircleIconButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed && enabled) 0.92f else 1f, Motion.pressSpring(), label = "btnScale")
+    val rmBtn = LocalReduceMotion.current
+    val scale by animateFloatAsState(if (pressed && enabled) 0.92f else 1f, if (rmBtn) snap() else Motion.pressSpring(), label = "btnScale")
     val accent = LocalAccent.current
 
     val (bg, fg, border) = when (style) {
@@ -171,31 +214,41 @@ fun CircleIconButton(
         // Tonal gives the same accent identity as a soft accent-tinted fill instead, matching the
         // Success/Warn/Danger pattern already used everywhere else in this file.
         CircleStyle.Solid -> Triple(accent, DaybookColors.OnAccent, Color.Transparent)
-        CircleStyle.Tonal -> Triple(accent.copy(alpha = 0.16f), accent, Color.Transparent)
+        CircleStyle.Tonal -> Triple(accent.copy(alpha = 0.16f), T.accentText, Color.Transparent)
         CircleStyle.Success -> Triple(DaybookColors.Success.copy(alpha = 0.16f), DaybookColors.Success, Color.Transparent)
         CircleStyle.Warn -> Triple(DaybookColors.Warning.copy(alpha = 0.16f), DaybookColors.Warning, Color.Transparent)
         CircleStyle.Danger -> Triple(DaybookColors.Danger.copy(alpha = 0.16f), DaybookColors.Danger, Color.Transparent)
     }
 
+    // Plan Phase 3 — >= 40dp buttons get a 48dp touch target (the visible circle keeps `size`);
+    // the clickable sits on the outer box so the whole target responds. Smaller sizes stay dense.
+    val target = if (size >= 40.dp) maxOf(size, StateTokens.minTouch) else size
     Box(
         modifier = modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .size(size)
-            .clip(CircleShape)
-            // finding 5 — disabled bg used to be forced to the same SurfaceElevated fill as the
-            // enabled Ghost style; only the icon tint distinguished "off" from "ghost". A dimmer
-            // fill + an Outline border (>=3:1, a non-text control) makes "off" read as off.
-            .background(if (enabled) bg else DaybookColors.SurfaceElevated.copy(alpha = 0.5f))
-            .border(1.dp, if (enabled) border else DaybookColors.Outline, CircleShape)
-            .clickableImpl(interaction) { if (enabled) onClick() },
+            .size(target)
+            .clickableRole(interaction, Role.Button) { if (enabled) onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = if (enabled) fg else DaybookColors.TextFaint,
-            modifier = Modifier.size(size * 0.45f)
-        )
+        Box(
+            modifier = Modifier
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .size(size)
+                .clip(CircleShape)
+                // finding 5 — disabled bg used to be forced to the same SurfaceElevated fill as the
+                // enabled Ghost style; only the icon tint distinguished "off" from "ghost". A dimmer
+                // fill + an Outline border (>=3:1, a non-text control) makes "off" read as off.
+                .background(if (enabled) bg else DaybookColors.SurfaceElevated.copy(alpha = 0.5f))
+                .border(1.dp, if (enabled) border else DaybookColors.Outline, CircleShape)
+                .focusRing(interaction, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (enabled) fg else DaybookColors.TextFaint,
+                modifier = Modifier.size(size * 0.45f)
+            )
+        }
     }
 }
 
@@ -211,9 +264,8 @@ fun IconTile(
     Box(
         modifier = modifier
             .size(size)
-            .clip(AppShapes.tile)
-            .background(tint.fillRaised)
-            .border(1.dp, DaybookColors.Hairline, AppShapes.tile),
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(size * 0.3f))
+            .background(tint.fillRaised),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -237,25 +289,48 @@ fun DaybookChip(
     size: ChipSize = ChipSize.Medium,
     leadingIcon: ImageVector? = null
 ) {
-    val height = if (size == ChipSize.Medium) 34.dp else 26.dp
-    val accent = LocalAccent.current
+    val height = if (size == ChipSize.Medium) 40.dp else 26.dp
+    val st = T.style
+    // Selected states: Classic / Reading / Minimal / Glass / Aurora an ink pill (text colour with the page colour
+    // on it); Soft the accent; Terminal / Neon stay dark with the accent as an outline and as text.
+    val lit = st == Style.Neon || st == Style.Terminal
+    val chipShape = CircleShape
     val bg by animateColorAsState(
-        if (selected) accent else DaybookColors.SurfaceElevated, label = "chipBg"
+        when {
+            !selected -> T.surface2
+            lit -> T.surface2
+            st == Style.Soft -> T.accent
+            else -> T.selectedBg
+        }, label = "chipBg"
     )
-    // finding 6 — unselected label was TextMuted (6.13:1 on SurfaceElevated, reads as
-    // disabled with thin Literata); selected label uses OnAccent (LD13) not the fixed OnSolid.
-    val fg = if (selected) DaybookColors.OnAccent else DaybookColors.TextPrimary
+    // Every pair is proven in TubeThemeContrastTest: textPrimary / accentText on surface2, onAccent on accent, bg on textPrimary.
+    val fg = when {
+        !selected -> T.textPrimary
+        lit -> T.accentText
+        st == Style.Soft -> T.onAccent
+        else -> T.selectedFg
+    }
+    val chipSource = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
+            .pressScale(chipSource, 0.94f)
             .heightIn(min = height)
-            .clip(AppShapes.pill)
+            .clip(chipShape)
             .background(bg)
-            .border(1.dp, if (selected) Color.Transparent else DaybookColors.Hairline, AppShapes.pill)
+            .then(
+                when {
+                    selected && st == Style.Neon -> Modifier.border(1.dp, neonTube(0.9f), chipShape)
+                    selected && st == Style.Terminal -> Modifier.border(1.dp, T.accent, chipShape)
+                    selected -> Modifier
+                    st.glassy -> Modifier.border(0.8.dp, paneRim(), chipShape)
+                    else -> Modifier.border(1.dp, T.divider, chipShape)
+                }
+            )
             // v0.5.3 Phase 4 (§4.7) — choice affordance: RadioButton role + selected state; when a
             // count badge follows the label, merge the two into one spoken string.
             .selectable(
                 selected = selected,
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = chipSource,
                 indication = null,
                 role = Role.RadioButton,
                 onClick = onClick
@@ -300,7 +375,7 @@ fun DaybookChip(
                 modifier = Modifier
                     .size(18.dp)
                     .clip(CircleShape)
-                    .background(if (selected) DaybookColors.OnAccent.copy(alpha = 0.12f) else DaybookColors.TextMuted.copy(alpha = 0.18f)),
+                    .background(fg.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Text("$count", style = MaterialTheme.typography.labelSmall, color = fg)
@@ -329,14 +404,7 @@ fun SectionHeader(
             .padding(bottom = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                title,
-                style = DaybookText.SectionTitle,
-                color = DaybookColors.TextPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            SectionTitle(title, modifier = Modifier.weight(1f), color = DaybookColors.TextPrimary)
             trailing?.invoke(this)
             if (actionLabel != null && onAction != null) {
                 TextLink(actionLabel, onClick = onAction)
@@ -409,8 +477,9 @@ fun PastelProgressBar(
         if (rm) snap() else Motion.lowSpring(),
         label = "progress"
     )
-    val track = tint.onFill.copy(alpha = 0.12f)
-    val fillColor = color ?: tint.accent
+    val track = T.textPrimary.copy(alpha = 0.12f)
+    val fillColor = color ?: T.accent
+    val fill2 = if (color == null && (T.style == Style.Soft || T.style == Style.Aurora || T.style == Style.Neon)) T.accent2 else fillColor
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -420,7 +489,7 @@ fun PastelProgressBar(
                 drawRoundRect(color = track, cornerRadius = r)
                 if (p > 0f) {
                     drawRoundRect(
-                        color = fillColor,
+                        brush = androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(fillColor, fill2)),
                         size = size.copy(width = size.width * p),
                         cornerRadius = r
                     )
@@ -484,8 +553,8 @@ fun TimeTag(text: String, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .clip(AppShapes.pill)
-            .background(DaybookColors.SurfaceElevated)
-            .border(1.dp, DaybookColors.Border, AppShapes.pill)
+            .background(T.surface2)
+            .border(1.dp, T.divider, AppShapes.pill)
             .semantics { }
             .padding(horizontal = 10.dp, vertical = 5.dp)
     ) {
@@ -511,6 +580,7 @@ fun Swatch(
     // rec 4 (X5) — the colour's name, so TalkBack doesn't announce an unlabeled square.
     contentDescription: String? = null
 ) {
+    val swatchInteraction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .size(44.dp)
@@ -520,11 +590,12 @@ fun Swatch(
                     Modifier.semantics(mergeDescendants = true) { this.contentDescription = contentDescription }
                 else Modifier
             )
-            .clickableImpl(remember { MutableInteractionSource() }, onClick),
+            .clickableRole(swatchInteraction, Role.RadioButton, onClick),
         contentAlignment = Alignment.Center
     ) {
         Box(
             Modifier
+                .focusRing(swatchInteraction, AppShapes.tile)
                 .size(40.dp)
                 .clip(AppShapes.tile)
                 .background(color)
@@ -567,7 +638,7 @@ fun MiniBadge(
             )
             .padding(horizontal = 6.dp, vertical = 2.dp)
     ) {
-        Text(text, style = DaybookText.Caption, color = tint.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text, style = DaybookText.Caption, color = T.accentText, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -587,8 +658,10 @@ fun PrimaryButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed && enabled) 0.97f else 1f, Motion.pressSpring(), label = "pbScale")
+    val rmPb = LocalReduceMotion.current
+    val scale by animateFloatAsState(if (pressed && enabled) 0.97f else 1f, if (rmPb) snap() else Motion.pressSpring(), label = "pbScale")
     val accent = LocalAccent.current
+    val btnShape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
     // Polish pass — PrimaryButton is the app's one "main confirm" control (Save / Add / Log /
     // Complete / Continue / Fix / Export), so a light tap-confirm haptic lives here once instead
     // of at each of the ~20 call sites. HapticFeedbackType.LongPress is the only generic "tick"
@@ -599,10 +672,24 @@ fun PrimaryButton(
         modifier = modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .fillMaxWidth()
-            .heightIn(min = 50.dp)
-            .clip(AppShapes.button)
-            .background(if (enabled) accent else DaybookColors.SurfaceElevated)
-            .clickableImpl(interaction) {
+            .heightIn(min = 54.dp)
+            .clip(btnShape)
+            .background(
+                when {
+                    !enabled -> DaybookColors.SurfaceElevated
+                    T.style == Style.Neon -> T.surface2
+                    else -> T.accent
+                }
+            )
+            .then(
+                when {
+                    !enabled -> Modifier.border(1.dp, DaybookColors.Outline, btnShape)
+                    T.style == Style.Neon -> Modifier.border(1.25.dp, neonTube(1f), btnShape)
+                    else -> Modifier
+                }
+            )
+            .focusRing(interaction, btnShape)
+            .clickableRole(interaction, Role.Button) {
                 if (enabled && !loading) {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onClick()
@@ -611,7 +698,7 @@ fun PrimaryButton(
         contentAlignment = Alignment.Center
     ) {
         if (loading) {
-            CircularProgressIndicator(strokeWidth = 2.dp, color = DaybookColors.OnAccent, modifier = Modifier.size(18.dp))
+            CircularProgressIndicator(strokeWidth = 2.dp, color = if (T.style == Style.Neon) T.accentText else T.onAccent, modifier = Modifier.size(18.dp))
         } else {
             Row(
                 modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.sm),
@@ -624,8 +711,12 @@ fun PrimaryButton(
                 }
                 Text(
                     text,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (enabled) DaybookColors.OnAccent else DaybookColors.TextFaint,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                    color = when {
+                        !enabled -> DaybookColors.TextFaint
+                        T.style == Style.Neon -> T.accentText
+                        else -> T.onAccent
+                    },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center
@@ -656,17 +747,19 @@ fun GhostButton(
      */
     leadingIcon: (@Composable () -> Unit)? = null
 ) {
+    val btnShape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed && enabled) 0.97f else 1f, Motion.pressSpring(), label = "gbScale")
+    val rmGb = LocalReduceMotion.current
+    val scale by animateFloatAsState(if (pressed && enabled) 0.97f else 1f, if (rmGb) snap() else Motion.pressSpring(), label = "gbScale")
     // v0.5.3 Phase 0 (§3.5 / backlog #33) — no baked `.fillMaxWidth()`. Inside a Row next to a
     // weighted sibling the button now sizes to content; full-width callers pass
     // `Modifier.fillMaxWidth()` themselves.
     Box(
         modifier = modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .heightIn(min = 50.dp)
-            .clip(AppShapes.button)
+            .heightIn(min = 54.dp)
+            .clip(btnShape)
             // finding 4 — disabled used to keep the invisible white-8% Hairline border with no
             // fill, so a disabled Ghost button was nearly undetectable (e.g. QuietTimeRow in
             // Settings). Disabled now gets a visible Outline border plus a faint fill so the
@@ -676,11 +769,16 @@ fun GhostButton(
                 else if (filled) Modifier.background(DaybookColors.SurfaceElevated)
                 else Modifier
             )
-            .border(
-                BorderStroke(1.5.dp, if (enabled) DaybookColors.Hairline else DaybookColors.Outline),
-                AppShapes.button
+            .then(
+                when {
+                    !enabled -> Modifier.border(BorderStroke(1.5.dp, DaybookColors.Outline), btnShape)
+                    T.style == Style.Neon -> Modifier.border(1.dp, neonTube(0.7f), btnShape)
+                    T.style.glassy -> Modifier.border(1.dp, paneRim(strong = true), btnShape)
+                    else -> Modifier.border(BorderStroke(1.5.dp, T.divider), btnShape)
+                }
             )
-            .clickableImpl(interaction) { if (enabled && !loading) onClick() },
+            .focusRing(interaction, btnShape)
+            .clickableRole(interaction, Role.Button) { if (enabled && !loading) onClick() },
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -701,7 +799,7 @@ fun GhostButton(
             }
             Text(
                 text,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
                 color = if (enabled) DaybookColors.TextPrimary else DaybookColors.TextFaint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -785,3 +883,10 @@ fun EmptyState(
         }
     }
 }
+
+/**
+ * [CardTint.accent] nudged toward [CardTint.onFill] until it reads as TEXT (>= 4.5:1) on this
+ * tint's fill. Use for text; the raw `accent` stays fine for icons / bars (3:1).
+ */
+fun CardTint.accentAsText(): Color =
+    com.daybook.app.ui.theme.ensureContrast(accent, listOf(fill, fillRaised), 4.5f, onFill)

@@ -20,8 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
+import com.daybook.app.ui.components.dragItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,7 +82,7 @@ fun RankedSourceSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = state,
-        containerColor = DaybookColors.Surface,
+        containerColor = com.daybook.app.ui.workout.beast.LocalBeastSurface.current.cardBottom,
         shape = AppShapes.sheet,
     ) {
         Column(
@@ -111,7 +110,7 @@ fun RankedSourceSheet(
                     Text(
                         "Choose specific apps",
                         style = MaterialTheme.typography.labelLarge,
-                        color = accent,
+                        color = com.daybook.app.ui.theme.T.accentText,
                         modifier = Modifier.clickableImpl(remember { MutableInteractionSource() }) {
                             expanded = true
                         }
@@ -127,45 +126,20 @@ fun RankedSourceSheet(
                         modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
                     )
                 }
+                val drag = com.daybook.app.ui.components.rememberDragReorder(keys = ranked) { from, to ->
+                    val next = ranked.toMutableList()
+                    next.add(to, next.removeAt(from))
+                    onRankedChange(next)
+                }
                 ranked.forEachIndexed { index, pkg ->
                     RankedRow(
+                        modifier = Modifier.dragItem(drag, pkg),
                         label = SourceAppLabels.labelFor(pkg) ?: pkg,
                         accent = accent,
                         active = true,
                         onClick = {},
                         trailing = {
-                            IconButton(
-                                enabled = index > 0,
-                                onClick = {
-                                    val next = ranked.toMutableList()
-                                    val tmp = next[index - 1]
-                                    next[index - 1] = next[index]
-                                    next[index] = tmp
-                                    onRankedChange(next)
-                                }
-                            ) {
-                                Icon(
-                                    Icons.Filled.KeyboardArrowUp,
-                                    contentDescription = "Move up",
-                                    tint = if (index > 0) accent else DaybookColors.TextFaint
-                                )
-                            }
-                            IconButton(
-                                enabled = index < ranked.lastIndex,
-                                onClick = {
-                                    val next = ranked.toMutableList()
-                                    val tmp = next[index + 1]
-                                    next[index + 1] = next[index]
-                                    next[index] = tmp
-                                    onRankedChange(next)
-                                }
-                            ) {
-                                Icon(
-                                    Icons.Filled.KeyboardArrowDown,
-                                    contentDescription = "Move down",
-                                    tint = if (index < ranked.lastIndex) accent else DaybookColors.TextFaint
-                                )
-                            }
+                            if (ranked.size > 1) com.daybook.app.ui.components.DragHandle(drag, pkg, tint = accent)
                             IconButton(onClick = { onRankedChange(ranked - pkg) }) {
                                 Icon(
                                     Icons.Filled.Close,
@@ -199,7 +173,7 @@ fun RankedSourceSheet(
     }
 }
 
-private val RankedRowShape = RoundedCornerShape(10.dp)
+private val RankedRowShape = RoundedCornerShape(16.dp)
 
 @Composable
 private fun RankedRow(
@@ -207,23 +181,24 @@ private fun RankedRow(
     accent: androidx.compose.ui.graphics.Color,
     active: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     trailing: @Composable RowScope.() -> Unit,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 2.dp)
             .clip(RankedRowShape)
-            .background(if (active) accent.copy(alpha = 0.08f) else androidx.compose.ui.graphics.Color.Transparent)
+            .background(if (active) androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(accent.copy(alpha = 0.26f), accent.copy(alpha = 0.06f))) else androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(androidx.compose.ui.graphics.Color.Transparent, androidx.compose.ui.graphics.Color.Transparent)))
             .clickableImpl(remember { MutableInteractionSource() }, onClick)
-            .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             label,
             style = MaterialTheme.typography.bodyLarge,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
             color = if (active) DaybookColors.TextPrimary else DaybookColors.TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

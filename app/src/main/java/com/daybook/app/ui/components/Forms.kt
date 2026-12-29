@@ -1,5 +1,11 @@
 package com.daybook.app.ui.components
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
+import com.daybook.app.ui.theme.paneRim
+import com.daybook.app.ui.theme.neonTube
+import com.daybook.app.ui.theme.Style
+import com.daybook.app.ui.theme.T
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -14,6 +20,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -46,6 +55,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onSizeChanged
@@ -58,6 +68,7 @@ import kotlinx.coroutines.launch
 import com.daybook.app.data.model.DayOfWeek
 import com.daybook.app.data.model.RedFlag
 import com.daybook.app.ui.theme.AppShapes
+import com.daybook.app.ui.theme.Radius
 import com.daybook.app.ui.theme.CardTint
 import com.daybook.app.ui.theme.CardTints
 import com.daybook.app.ui.theme.DaybookColors
@@ -74,13 +85,22 @@ fun FormGroup(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    SoftCard(tint = CardTints.Neutral, modifier = modifier.fillMaxWidth(), elevation = 0.dp) {
+    // Redesign: small UPPERCASE section label above a soft grouped card (Settings reference look).
+    Column(modifier.fillMaxWidth()) {
         if (title != null) {
-            // v0.5.3 Phase 4 (§4.4) — group header inside a card: CardTitle role, not raw titleMedium.
-            Text(title, style = DaybookText.CardTitle, color = DaybookColors.TextPrimary)
-            Spacer(Modifier.height(12.dp))
+            Text(
+                title.uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    letterSpacing = 1.sp
+                ),
+                color = DaybookColors.TextMuted,
+                modifier = Modifier.padding(start = 6.dp, bottom = 8.dp)
+            )
         }
-        content()
+        SoftCard(tint = CardTints.Neutral, modifier = Modifier.fillMaxWidth(), elevation = 0.dp, contentPadding = 16.dp) {
+            content()
+        }
     }
 }
 
@@ -127,9 +147,11 @@ fun DaybookTextField(
     visualTransformation: androidx.compose.ui.text.input.VisualTransformation =
         androidx.compose.ui.text.input.VisualTransformation.None
 ) {
-    val boxBg = tint?.fillRaised ?: DaybookColors.SurfaceElevated
-    val textColor = tint?.onFill ?: DaybookColors.TextPrimary
-    val cursorColor = tint?.accent ?: DaybookColors.TextPrimary
+    val fieldShape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+    val lined = false
+    val boxBg = if (lined) Color.Transparent else T.surface2
+    val textColor = T.textPrimary
+    val cursorColor = T.accent
     // Keyboard-cover bug (builds 40/41 failed, see KEYBOARD_COVER_BUG_HANDOVER.md) — the real
     // cause was geometric, not timing: the requester sat on the inner `BasicTextField`, whose
     // bounds exclude the 14dp box padding around it. A scrollable parent's bring-into-view scrolls
@@ -140,16 +162,34 @@ fun DaybookTextField(
     var isFieldFocused by remember { mutableStateOf(false) }
     Column(modifier.bringIntoViewWhileImeOpens(isFieldFocused)) {
         if (label != null) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = DaybookColors.TextMuted)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                color = if (isFieldFocused) T.accent else T.textSecondary,
+                modifier = Modifier.padding(start = 4.dp)
+            )
             Spacer(Modifier.height(6.dp))
         }
         Box(
             Modifier
                 .fillMaxWidth()
-                .clip(AppShapes.field)
+                .clip(fieldShape)
                 .background(boxBg)
-                .then(if (isError) Modifier.border(1.dp, DaybookColors.Danger, AppShapes.field) else Modifier)
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .then(
+                    when {
+                        isError -> Modifier.border(1.dp, DaybookColors.Danger, fieldShape)
+                        // Terminal / Minimal: a hairline under the line (the accent while typing), no box
+                        lined -> Modifier.drawBehind {
+                            val y = size.height - 0.5.dp.toPx()
+                            drawLine(if (isFieldFocused) T.accent else T.divider, Offset(0f, y), Offset(size.width, y), (if (isFieldFocused) 2.dp else 1.dp).toPx())
+                        }
+                        isFieldFocused && T.style == Style.Neon -> Modifier.border(1.dp, neonTube(0.9f), fieldShape)
+                        isFieldFocused -> Modifier.border(2.dp, T.accent, fieldShape)
+                        T.style.glassy -> Modifier.border(0.8.dp, paneRim(), fieldShape)
+                        else -> Modifier.border(1.dp, T.divider, fieldShape)
+                    }
+                )
+                .padding(horizontal = 16.dp, vertical = 15.dp),
             contentAlignment = Alignment.CenterStart
         ) {
             if (value.isEmpty() && placeholder != null) {
@@ -160,7 +200,7 @@ fun DaybookTextField(
                 Text(
                     placeholder,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = DaybookColors.TextMuted.copy(alpha = 0.55f)
+                    color = T.textSecondary
                 )
             }
             BasicTextField(
@@ -248,18 +288,25 @@ fun DayOfWeekSelector(
             val isSel = allSelected || selected.contains(day)
             Box(
                 modifier = Modifier
-                    .size(38.dp)
+                    .size(44.dp)
                     // v0.5.3 Phase 5 (§5.10) — one day-token shape with WeekStrip's day cells
-                    // (RoundedCornerShape(12.dp)); was CircleShape.
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (isSel) accent else DaybookColors.SurfaceElevated)
-                    .clickableImpl(remember { MutableInteractionSource() }) { onToggle(day) },
+                    // (RoundedCornerShape(Radius.md)); was CircleShape.
+                    .clip(RoundedCornerShape(Radius.md))
+                    .background(if (isSel) (if (T.style == Style.Soft || T.style == Style.Terminal || T.style == Style.Neon) T.accent else T.selectedBg) else T.surface2)
+                    .toggleable(
+                        value = isSel,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Checkbox,
+                        onValueChange = { onToggle(day) }
+                    )
+                    .semantics { contentDescription = day.name.lowercase().replaceFirstChar { it.uppercase() } },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     day.name.take(1),
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (isSel) DaybookColors.OnAccent else DaybookColors.TextMuted
+                    color = if (isSel) (if (T.style == Style.Soft || T.style == Style.Terminal || T.style == Style.Neon) T.onAccent else T.selectedFg) else T.textPrimary
                 )
             }
         }
@@ -294,7 +341,7 @@ fun AdvancedSection(
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(Radius.md))
                 .clickableImpl(remember { MutableInteractionSource() }) { expanded = !expanded }
                 .padding(vertical = 10.dp, horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -383,7 +430,7 @@ private fun RowScope.RedFlagOption(
     Row(
         modifier = Modifier
             .weight(1f)
-            .heightIn(min = 34.dp)
+            .heightIn(min = 44.dp)
             .clip(AppShapes.pill)
             .background(if (selected) color.copy(alpha = 0.18f) else DaybookColors.SurfaceElevated)
             .border(1.dp, if (selected) color else DaybookColors.Hairline, AppShapes.pill)

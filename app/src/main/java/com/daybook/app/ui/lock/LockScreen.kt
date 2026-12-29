@@ -1,5 +1,7 @@
 package com.daybook.app.ui.lock
 
+import com.daybook.app.ui.theme.controlSurface
+import com.daybook.app.ui.theme.themedScreenBg
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -109,7 +111,7 @@ fun LockScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(DaybookColors.Bg)
+            .themedScreenBg()
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 32.dp),
@@ -245,9 +247,7 @@ private fun KeypadKey(
     Box(
         modifier = Modifier
             .size(72.dp)
-            .clip(CircleShape)
-            .background(DaybookColors.SurfaceElevated)
-            .border(1.dp, DaybookColors.Border, CircleShape)
+            .controlSurface(CircleShape)
             .then(
                 if (enabled)
                     Modifier.clickableImpl(remember { MutableInteractionSource() }, onClick)

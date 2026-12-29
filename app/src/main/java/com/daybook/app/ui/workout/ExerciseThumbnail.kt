@@ -82,7 +82,7 @@ fun ExerciseThumbnail(
         .size(size)
         .clip(AppShapes.tile)
         .background(tint.fillRaised)
-        .border(1.dp, DaybookColors.Hairline, AppShapes.tile)
+        .border(1.5.dp, tint.accent.copy(alpha = 0.55f), AppShapes.tile)
 
     // "Fully described" — the gate on steps 2 and 3. Both axes must be known: an exercise with a
     // real muscle group but `equipment = OTHER` is still half-filled, and showing it a picture

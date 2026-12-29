@@ -32,12 +32,19 @@ import javax.inject.Inject
 class AiProvidersViewModel @Inject constructor(
     private val keyStore: AiKeyStore,
     private val storageUtils: StorageUtils,
-    private val privacyPrefs: com.daybook.app.data.PrivacyPrefs
+    private val privacyPrefs: com.daybook.app.data.PrivacyPrefs,
+    private val choice: com.daybook.app.data.ai.AiProviderChoice
 ) : ViewModel() {
 
     /** SEC-007: whether the one-time AI data-sharing consent has been given. */
     val aiConsentAccepted: Boolean get() = privacyPrefs.aiConsentAccepted
     fun acceptAiConsent() { privacyPrefs.aiConsentAccepted = true }
+
+    /** The provider features start with when they have no remembered choice of their own. */
+    val defaultProvider: StateFlow<AiProviderId?> = choice.defaultProvider
+    val freeOnly: StateFlow<Boolean> = choice.freeOnly
+    fun setFreeOnly(v: Boolean) = choice.setFreeOnly(v)
+    fun setDefaultProvider(id: AiProviderId?) = choice.setDefault(id)
 
     val providerStates: StateFlow<Map<AiProviderId, AiProviderState>> =
         keyStore.states.stateInSafe(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())

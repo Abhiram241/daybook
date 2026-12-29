@@ -1,0 +1,11 @@
+<!-- Notification family (ic_stat_*): white-only, 24dp, 2dp round strokes. Android tints it. Avoid degenerate arcs (SystemUI drops the notification if it cannot inflate). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M6,3V8M10,3V8M6,8Q6,11 8,11Q10,11 10,8M8,11V21"
+        android:fillColor="#00000000" android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    <path android:pathData="M16,21V3Q19,5 19,10H16"
+        android:fillColor="#00000000" android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</vector>

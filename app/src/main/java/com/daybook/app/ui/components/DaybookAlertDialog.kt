@@ -1,5 +1,6 @@
 package com.daybook.app.ui.components
 
+import com.daybook.app.ui.theme.sheetColor
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,23 +36,38 @@ fun DaybookAlertDialog(
     destructive: Boolean = false,
     textContentColor: Color = DaybookColors.TextPrimary
 ) {
-    val confirmColor = if (destructive) DaybookColors.Danger else LocalAccent.current
+    val confirmColor = if (destructive) DaybookColors.Danger else com.daybook.app.ui.theme.T.accentText
     AlertDialog(
         onDismissRequest = onDismissRequest,
-        containerColor = DaybookColors.Surface,
+        containerColor = com.daybook.app.ui.theme.glassFill(com.daybook.app.ui.theme.T.sheetColor, com.daybook.app.ui.theme.GlassArea.Sheets, blurred = com.daybook.app.ui.theme.GlassBlurSupported),
         tonalElevation = 0.dp,
         textContentColor = textContentColor,
-        shape = AppShapes.dialog,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
         title = { Text(title, style = DaybookText.DialogTitle, color = DaybookColors.TextPrimary) },
-        text = text,
+        text = { com.daybook.app.ui.theme.GlassWindowBlur(); text() },
         confirmButton = {
-            TextButton(onClick = onConfirm) { Text(confirmLabel, color = confirmColor) }
+            // Filled pill confirm: accent (or danger) fill, on-colour label.
+            androidx.compose.material3.Button(
+                onClick = onConfirm,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = if (destructive) DaybookColors.Danger else com.daybook.app.ui.theme.T.accent,
+                    contentColor = if (destructive) com.daybook.app.ui.theme.onAccentInk(DaybookColors.Danger) else com.daybook.app.ui.theme.T.onAccent
+                ),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 22.dp, vertical = 10.dp)
+            ) { Text(confirmLabel, style = androidx.compose.material3.MaterialTheme.typography.labelLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)) }
         },
         dismissButton = dismissLabel?.let { label ->
             {
-                TextButton(onClick = { (onDismiss ?: onDismissRequest)() }) {
-                    Text(label, color = DaybookColors.TextPrimary)
-                }
+                androidx.compose.material3.FilledTonalButton(
+                    onClick = { (onDismiss ?: onDismissRequest)() },
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                    colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                        containerColor = DaybookColors.SurfaceElevated,
+                        contentColor = DaybookColors.TextPrimary
+                    ),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 22.dp, vertical = 10.dp)
+                ) { Text(label, style = androidx.compose.material3.MaterialTheme.typography.labelLarge) }
             }
         }
     )

@@ -60,6 +60,8 @@ class WorkoutSettingsViewModel @Inject constructor(
 
     fun setWeightUnit(v: String) = safeLaunch { repo.setWeightUnit(v) }
     fun setWorkoutAccentColor(v: String) = safeLaunch { repo.setWorkoutAccentColor(v) }
+    /** Same theme (style + palette) as Settings > Appearance. */
+    fun setThemeId(id: String) = safeLaunch { repo.setThemeId(id) }
     fun setRestTimerDefaultSeconds(v: Int) = safeLaunch { repo.setRestTimerDefaultSeconds(v) }
     /** Build 50 item 2 — the rest timer's alert tone, picked via the system ringtone picker. */
     fun setRestTimerSoundUri(v: String?) = safeLaunch { repo.setRestTimerSoundUri(v) }

@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 
@@ -37,6 +38,12 @@ class StretchesViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val stretches: StateFlow<List<Stretch>> = repo.observeStretches()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /** First image file per stretch id (library thumbnails); re-read when images or stretches change. */
+    val thumbnails: StateFlow<Map<String, java.io.File>> =
+        kotlinx.coroutines.flow.combine(repo.images.version, repo.observeStretches()) { _, list ->
+            list.mapNotNull { s -> repo.images.first(s.id)?.let { s.id to it } }.toMap()
+        }.flowOn(kotlinx.coroutines.Dispatchers.IO)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
     val runState: StateFlow<StretchState> = session.state
     val settings: StateFlow<StretchSettings> = settingsStore.settings
 
@@ -47,7 +54,7 @@ class StretchesViewModel @Inject constructor(
 
     init {
         // Idempotent (flag + INSERT OR IGNORE), safe on every tab entry.
-        safeLaunch { repo.ensureStarters() }
+        safeLaunch { repo.ensureStarters(); repo.ensureLibrary() }
     }
 
     /** Resolves a routine into a plan (null: empty or all slots dangling) on a fresh run id. */
@@ -85,6 +92,8 @@ class StretchEditViewModel @Inject constructor(
     )
 
     private val stretchId: String? = savedStateHandle["stretchId"]
+    /** Id of the library stretch being edited, null when creating. */
+    val editingId: String? get() = stretchId
     private val _state = MutableStateFlow(State(isEdit = stretchId != null, loaded = stretchId == null))
     val state: StateFlow<State> = _state.asStateFlow()
 
@@ -145,6 +154,8 @@ class StretchRoutineEditViewModel @Inject constructor(
     )
 
     private val routineId: String? = savedStateHandle["routineId"]
+    /** Id of the routine being edited, null when creating. */
+    val editingId: String? get() = routineId
     private val _state = MutableStateFlow(State(isEdit = routineId != null))
     val state: StateFlow<State> = _state.asStateFlow()
 

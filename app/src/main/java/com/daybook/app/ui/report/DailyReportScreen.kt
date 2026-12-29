@@ -1,5 +1,7 @@
 package com.daybook.app.ui.report
 
+import com.daybook.app.ui.icons.ModeIcons
+import com.daybook.app.ui.theme.themedScreenBg
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.expandVertically
@@ -55,6 +57,7 @@ import com.daybook.app.data.ai.AiProviderId
 import com.daybook.app.data.model.HabitType
 import com.daybook.app.ui.components.Avatar
 import com.daybook.app.ui.components.BackHeader
+import com.daybook.app.ui.components.AiProviderPicker
 import com.daybook.app.ui.components.BottomSheetMenu
 import com.daybook.app.ui.components.CircleIconButton
 import com.daybook.app.ui.components.CircleStyle
@@ -67,11 +70,15 @@ import com.daybook.app.ui.components.ScreenHeader
 import com.daybook.app.ui.components.SegmentSpec
 import com.daybook.app.ui.components.SegmentedControl
 import com.daybook.app.ui.components.SettingsRow
+import com.daybook.app.ui.components.SettingsCard
+import com.daybook.app.ui.components.SettingsIconTile
+import com.daybook.app.ui.components.SettingsSectionLabel
 import com.daybook.app.ui.components.SheetAction
 import com.daybook.app.ui.components.SoftCard
 import com.daybook.app.ui.components.StickySaveBar
 import com.daybook.app.ui.components.TextLink
 import com.daybook.app.ui.components.TypingDots
+import com.daybook.app.ui.components.staggeredEnter
 import com.daybook.app.ui.components.WeekStrip
 import com.daybook.app.ui.icons.DaybookIcons
 import com.daybook.app.ui.theme.AppShapes
@@ -94,6 +101,7 @@ import java.time.format.DateTimeFormatter
 fun DailyReportScreen(
     onNavigateToSettings: () -> Unit = {},
     onOpenAiExclusions: (String) -> Unit = {},
+    onOpenAiProviders: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(0.dp),
     viewModel: DailyReportViewModel = hiltViewModel()
 ) {
@@ -171,11 +179,11 @@ fun DailyReportScreen(
             }
 
             if (state.panel == ReportPanel.REPORT) {
-                reportSections(state.report)
+                reportSections(state.report, state.selectedDate, state.today, viewModel::selectDate)
             } else {
                 item {
                     Column(Modifier.padding(horizontal = Spacing.screenH)) {
-                        AiSummaryPanel(state = state, viewModel = viewModel, onOpenAiExclusions = onOpenAiExclusions)
+                        AiSummaryPanel(state = state, viewModel = viewModel, onOpenAiExclusions = onOpenAiExclusions, onOpenAiProviders = onOpenAiProviders)
                     }
                 }
             }
@@ -183,278 +191,83 @@ fun DailyReportScreen(
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.reportSections(report: DailyReportData?) {
-    if (report == null || report.isEmpty) {
+private fun androidx.compose.foundation.lazy.LazyListScope.reportSections(
+    report: DailyReportData?,
+    date: java.time.LocalDate,
+    today: java.time.LocalDate,
+    onSelectDate: (java.time.LocalDate) -> Unit
+) {
+    item {
+        Box(Modifier.padding(horizontal = Spacing.screenH).staggeredEnter(0)) {
+            ReportHero(report, date, today, onSelectDate)
+        }
+    }
+    if (report == null) {
+        item { Box(Modifier.padding(horizontal = Spacing.screenH)) { ReportSkeleton() } }
+        return
+    }
+    if (report.isEmpty) {
         item {
-            EmptyState(
-                icon = DaybookIcons.BarChart,
-                title = "Nothing logged for this day",
-                modifier = Modifier.padding(horizontal = Spacing.screenH),
-                tint = CardTints.Mint
-            )
-        }
-        return
-    }
-    report.workout?.let { workout ->
-        item { SectionCard(title = "Workout") { WorkoutSectionBody(workout) } }
-    }
-    report.health?.let { health ->
-        item { SectionCard(title = "Health") { HealthSectionBody(health) } }
-    }
-    if (report.intake.isNotEmpty()) {
-        item { SectionCard(title = "Intake") { IntakeSectionBody(report.intake) } }
-    }
-    if (report.todo.isNotEmpty()) {
-        item { SectionCard(title = "Habits") { TodoSectionBody(report.todo) } }
-    }
-}
-
-@Composable
-private fun SectionCard(title: String, content: @Composable () -> Unit) {
-    Box(Modifier.padding(horizontal = Spacing.screenH)) {
-        SoftCard(tint = CardTints.Neutral, modifier = Modifier.fillMaxWidth()) {
-            Text(title, style = DaybookText.CardTitle, color = DaybookColors.TextPrimary)
-            Spacer(Modifier.height(10.dp))
-            content()
-        }
-    }
-}
-
-@Composable
-private fun WorkoutSectionBody(workout: WorkoutSectionData) {
-    workout.stretches.forEachIndexed { i, run ->
-        if (i > 0 || workout.sessions.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
-            Spacer(Modifier.height(8.dp))
-        }
-        Text(run.routineName, style = MaterialTheme.typography.bodyLarge, color = DaybookColors.TextPrimary)
-        Text(
-            listOf(
-                if (run.completed) "Completed" else "Partly completed",
-                "${run.activeMinutes} min",
-                "${run.completedStretches}/${run.totalStretches} stretches"
-            ).joinToString(" · "),
-            style = DaybookText.Caption, color = DaybookColors.TextMuted
-        )
-    }
-    if (workout.stretches.isNotEmpty() && workout.sessions.isNotEmpty()) {
-        Spacer(Modifier.height(8.dp))
-        HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
-        Spacer(Modifier.height(8.dp))
-    }
-    workout.sessions.forEachIndexed { i, session ->
-        if (i > 0) {
-            Spacer(Modifier.height(8.dp))
-            HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
-            Spacer(Modifier.height(8.dp))
-        }
-        Text(session.title, style = MaterialTheme.typography.bodyLarge, color = DaybookColors.TextPrimary)
-        val statsLine = buildList {
-            session.durationMinutes?.let { add("${it} min") }
-            add("${formatWeight(session.totalVolumeKg, com.daybook.app.data.workout.WeightUnit.KG)} volume")
-            add("${session.setCount} sets")
-        }.joinToString(" · ")
-        Text(statsLine, style = DaybookText.Caption, color = DaybookColors.TextMuted)
-        session.exercises.forEach { ex ->
-            Spacer(Modifier.height(6.dp))
-            // §5B.3 — an unweighted, unbounded Row let a long exercise name push the reps/weight
-            // value into a 3-line wrap. Both sides are now explicitly bounded: the name gets
-            // weight(fill = false) + ellipsis so it never crowds out the value, and the value gets
-            // a capped max width + ellipsis as a last-resort safety net instead of ever wrapping.
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    ex.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = DaybookColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    ex.bestSetLabel ?: "${ex.setCount} sets",
-                    style = DaybookText.Caption,
-                    color = DaybookColors.TextMuted,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                    modifier = Modifier.widthIn(max = 130.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HealthSectionBody(health: com.daybook.app.data.HealthSectionData) {
-    val d = health.day ?: com.daybook.app.data.model.HealthDay(localDate = "", updatedAt = 0L)
-    if (health.day == null && health.sleepEntries.isEmpty()) {
-        Text("Tracked sessions: ${health.sessions.size}", style = DaybookText.Caption, color = DaybookColors.TextMuted)
-        return
-    }
-    val rows = buildList {
-        d.steps?.let { add("Steps" to com.daybook.app.util.formatHealthCount(it)) }
-        (d.activeCalories ?: d.totalCalories)?.let { add("Calories" to com.daybook.app.util.formatHealthCalories(it)) }
-        if (d.avgHeartRate != null || d.minHeartRate != null || d.maxHeartRate != null) {
-            add("Heart rate" to "avg ${d.avgHeartRate ?: "–"} (${d.minHeartRate ?: "–"}-${d.maxHeartRate ?: "–"})")
-        }
-        health.sleepEntries.forEach { e ->
-            e.row.sleepMinutes?.let { add("Sleep ${e.label}" to com.daybook.app.util.formatHealthDuration(it)) }
-        }
-        d.spo2Percent?.let { add("SpO2" to "${it}%") }
-        d.weightKg?.let { add("Weight" to formatWeight(it, com.daybook.app.data.workout.WeightUnit.KG)) }
-        d.hydrationMl?.let { add("Hydration" to "${it.toInt()} ml") }
-    }
-    rows.forEachIndexed { i, (label, value) ->
-        if (i > 0) Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = DaybookColors.TextPrimary)
-            Text(value, style = DaybookText.Caption, color = DaybookColors.TextMuted)
-        }
-    }
-    if (health.sessions.isNotEmpty()) {
-        Spacer(Modifier.height(6.dp))
-        Text("Tracked sessions: ${health.sessions.size}", style = DaybookText.Caption, color = DaybookColors.TextMuted)
-    }
-}
-
-/** Round 2 (Feature 2) — collapsed one-line row (time + label + flag badge) by default for BOTH
- *  food and med entries; tapping expands in place to the full logged content (responseText,
- *  description, qaJson Q&A pairs, redFlag, suspectedFood, outsideFood). Tapping again collapses. */
-@Composable
-private fun IntakeSectionBody(rows: List<IntakeEntryRow>) {
-    var expandedId by remember { mutableStateOf<String?>(null) }
-    rows.forEachIndexed { i, row ->
-        if (i > 0) HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
-        val expanded = expandedId == row.id
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clickable { expandedId = if (expanded) null else row.id }
-                .padding(vertical = 8.dp)
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(row.label, style = MaterialTheme.typography.bodyMedium, color = DaybookColors.TextPrimary)
-                    Text(row.timeLabel, style = DaybookText.Caption, color = DaybookColors.TextMuted)
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    row.flagLabel?.let {
-                        Text(it, style = DaybookText.Caption, color = DaybookColors.Warning)
-                    }
-                    if (row.outsideFood) {
-                        Text("Outside food", style = DaybookText.Caption, color = DaybookColors.TextMuted)
-                    }
-                }
-            }
-            val rm = com.daybook.app.ui.theme.LocalReduceMotion.current
-            AnimatedVisibility(
-                visible = expanded,
-                enter = if (rm) fadeIn() else fadeIn(com.daybook.app.ui.theme.Motion.fast()) + expandVertically(com.daybook.app.ui.theme.Motion.softSpring()),
-                exit = if (rm) fadeOut() else fadeOut(com.daybook.app.ui.theme.Motion.fast()) + shrinkVertically(com.daybook.app.ui.theme.Motion.softSpring())
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    if (row.responseText.isNotBlank()) {
-                        Text(row.responseText, style = MaterialTheme.typography.bodyMedium, color = DaybookColors.TextPrimary)
-                    }
-                    row.description?.let {
-                        Text("Note: $it", style = DaybookText.Caption, color = DaybookColors.TextMuted)
-                    }
-                    row.suspectedFood?.let {
-                        Text("Suspected trigger: $it", style = DaybookText.Caption, color = DaybookColors.Warning)
-                    }
-                    row.qaPairs.forEach { (q, a) ->
-                        Spacer(Modifier.height(2.dp))
-                        Text(q, style = DaybookText.Caption, color = DaybookColors.TextMuted)
-                        Text(a, style = MaterialTheme.typography.bodyMedium, color = DaybookColors.TextPrimary)
-                    }
-                    if (row.responseText.isBlank() && row.description == null && row.qaPairs.isEmpty()) {
-                        Text("No further detail logged.", style = DaybookText.Caption, color = DaybookColors.TextMuted)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Round 2 (Feature 3) — one compact row per habit: a check/x glyph for done vs missed/skipped
- * (INDIVIDUAL/BATCH/JOURNAL), or the current streak length in days for STREAK ("ongoing") habits,
- * as of the report's selected date (not live-today) — [TodoEntryRow.streakDays] is already
- * computed that way by `DailyReportRepository`. A JOURNAL row with Q&A content expands on tap,
- * mirroring Feature 2's Intake pattern.
- */
-@Composable
-private fun TodoSectionBody(rows: List<TodoEntryRow>) {
-    var expandedId by remember { mutableStateOf<String?>(null) }
-    rows.forEachIndexed { i, row ->
-        if (i > 0) HorizontalDivider(color = DaybookColors.Hairline, thickness = 1.dp)
-        val canExpand = row.habitType == HabitType.JOURNAL && row.qaPairs.isNotEmpty()
-        val expanded = canExpand && expandedId == row.id
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .let { if (canExpand) it.clickable { expandedId = if (expanded) null else row.id } else it }
-                .padding(vertical = 8.dp)
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text(row.label, style = MaterialTheme.typography.bodyMedium, color = DaybookColors.TextPrimary)
-                    Text(row.timeLabel, style = DaybookText.Caption, color = DaybookColors.TextMuted)
-                }
-                if (row.habitType == HabitType.STREAK) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(DaybookIcons.Flame, null, tint = DaybookColors.Warning, modifier = Modifier.height(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            "${row.streakDays ?: 0} day" + if ((row.streakDays ?: 0) == 1) "" else "s",
-                            style = DaybookText.Caption,
-                            color = DaybookColors.Warning
-                        )
-                    }
-                } else {
-                    // §5B.2 — DaybookIcons.Remove (a flat "minus" bar) read as an unstyled dash
-                    // placeholder next to the checked CheckBox glyph. CheckBoxBlank is this app's
-                    // existing checked/unchecked icon pair (see SortSheet.kt). Decided: every
-                    // not-done status (Skipped/Missed/Pending) renders identically — no per-status
-                    // color/icon distinction; row.statusLabel still carries the distinction for
-                    // screen readers via contentDescription.
-                    Icon(
-                        if (row.done) DaybookIcons.CheckBox else DaybookIcons.CheckBoxBlank,
-                        contentDescription = if (row.done) "Done" else row.statusLabel,
-                        tint = if (row.done) DaybookColors.Success else DaybookColors.TextMuted,
-                        modifier = Modifier.height(20.dp)
+            Box(Modifier.padding(horizontal = Spacing.screenH)) {
+                SettingsCard {
+                    EmptyState(
+                        icon = DaybookIcons.BarChart,
+                        title = "Nothing logged for this day",
+                        body = "Complete a habit or log an entry and it will show up here.",
+                        tint = CardTints.Neutral
                     )
                 }
             }
-            val rm = com.daybook.app.ui.theme.LocalReduceMotion.current
-            AnimatedVisibility(
-                visible = expanded,
-                enter = if (rm) fadeIn() else fadeIn(com.daybook.app.ui.theme.Motion.fast()) + expandVertically(com.daybook.app.ui.theme.Motion.softSpring()),
-                exit = if (rm) fadeOut() else fadeOut(com.daybook.app.ui.theme.Motion.fast()) + shrinkVertically(com.daybook.app.ui.theme.Motion.softSpring())
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    row.qaPairs.forEach { (q, a) ->
-                        Text(q, style = DaybookText.Caption, color = DaybookColors.TextMuted)
-                        Text(a, style = MaterialTheme.typography.bodyMedium, color = DaybookColors.TextPrimary)
-                        Spacer(Modifier.height(2.dp))
-                    }
+        }
+        return
+    }
+    var idx = 1
+    val (good, warn) = reportChips(report)
+    if (good.isNotEmpty() || warn.isNotEmpty()) {
+        val i = idx++
+        item {
+            Box(Modifier.padding(horizontal = Spacing.screenH)) {
+                ReportSection(i, "Highlights", ModeIcons.Sparkles.current()) { HighlightsBody(good, warn) }
+            }
+        }
+    }
+    if (report.todo.isNotEmpty()) {
+        val i = idx++
+        item {
+            Box(Modifier.padding(horizontal = Spacing.screenH)) {
+                ReportSection(i, "Habits", ModeIcons.Check.current()) { HabitsBody(report.todo) }
+            }
+        }
+    }
+    val hydration = report.health?.day?.hydrationMl
+    if (report.intake.isNotEmpty() || hydration != null) {
+        val i = idx++
+        item {
+            Box(Modifier.padding(horizontal = Spacing.screenH)) {
+                ReportSection(i, "Intake", com.daybook.app.ui.icons.Icons.getIcon(com.daybook.app.ui.icons.Icons.MEDICATION), "${report.intake.size} logged") {
+                    IntakeBody(report.intake, hydration)
                 }
             }
         }
+    }
+    report.workout?.let { workout ->
+        val i = idx++
+        item {
+            Box(Modifier.padding(horizontal = Spacing.screenH)) {
+                ReportSection(i, "Workout", ModeIcons.Dumbbell.current()) { WorkoutBody(workout) }
+            }
+        }
+    }
+    report.health?.let { health ->
+        val i = idx++
+        item {
+            Box(Modifier.padding(horizontal = Spacing.screenH)) {
+                ReportSection(i, "Health", ModeIcons.HeartPulse.current()) { HealthBody(health) }
+            }
+        }
+    }
+    item {
+        Box(Modifier.padding(horizontal = Spacing.screenH)) { ShareReportButton(report, date) }
     }
 }
 
@@ -503,36 +316,31 @@ private fun dailyReportMarkdownColors() = com.mikepenz.markdown.m3.markdownColor
 private fun AiSummaryPanel(
     state: DailyReportUiState,
     viewModel: DailyReportViewModel,
-    onOpenAiExclusions: (String) -> Unit
+    onOpenAiExclusions: (String) -> Unit,
+    onOpenAiProviders: () -> Unit
 ) {
     val summary = state.report?.aiSummary
-    var showProviderSheet by remember { mutableStateOf(false) }
 
     if (state.availableProviders.isEmpty()) {
-        EmptyState(
-            icon = DaybookIcons.Bolt,
-            title = "No AI provider set up yet",
-            body = "Add an API key in Settings → AI Providers to generate a summary.",
-            tint = CardTints.Mint
-        )
+        SettingsCard {
+            EmptyState(
+                icon = ModeIcons.Bolt.current(),
+                title = "No AI provider set up yet",
+                body = "Add an API key in Settings → AI Providers to generate a summary.",
+                tint = CardTints.Neutral
+            )
+        }
         return
     }
 
-    // §5.2.A — a compact SettingsRow-style provider picker (one ~60dp row) replaces the old
-    // label + full-width GhostButton (~90dp).
-    SoftCard(
-        tint = CardTints.Neutral,
-        elevation = 0.dp,
-        contentPadding = 0.dp,
+    // Shared picker: every provider is listed with its model and a Key set / No key badge.
+    AiProviderPicker(
+        states = state.providerStates,
+        selected = state.selectedProvider,
+        onSelect = viewModel::selectProvider,
+        onAddKey = onOpenAiProviders,
         modifier = Modifier.fillMaxWidth()
-    ) {
-        SettingsRow(
-            icon = DaybookIcons.Bolt,
-            title = state.selectedProvider?.label ?: "Choose a provider",
-            subtitle = "Provider",
-            onClick = { showProviderSheet = true }
-        )
-    }
+    )
 
     Spacer(Modifier.height(Spacing.listGap))
 
@@ -581,7 +389,7 @@ private fun AiSummaryPanel(
     // AI_CHAT_PROMPT_EXCLUSIONS_HEALTH_CARDS_PLAN.md §2.1 — only shows when something hidden
     // actually falls in the day (or chat range) currently being sent; links to the matching list.
     if (state.hiddenFromSummaryCount > 0 || state.hiddenFromChatCount > 0) {
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(Spacing.xs))
         val label = when {
             state.hiddenFromSummaryCount > 0 && state.hiddenFromChatCount > 0 ->
                 "${state.hiddenFromSummaryCount} hidden from Summary, ${state.hiddenFromChatCount} from Chat"
@@ -598,10 +406,24 @@ private fun AiSummaryPanel(
     // time in this panel) plus the process-death notice, which keeps its own muted styling.
     val chatError by viewModel.chatError.collectAsStateWithLifecycle()
     val chatEndedNotice by viewModel.chatEndedNotice.collectAsStateWithLifecycle()
-    Box(Modifier.fillMaxWidth().heightIn(min = 20.dp).padding(top = 6.dp)) {
-        val message = state.generationError ?: chatError
-        if (message != null) {
-            Text(message, style = DaybookText.Caption, color = DaybookColors.Danger)
+    val errorMessage = state.generationError ?: chatError
+    AnimatedVisibility(visible = errorMessage != null || state.isGenerating) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (state.isGenerating && errorMessage == null) {
+                TypingDots()
+                Spacer(Modifier.width(Spacing.sm))
+                Text("Generating your report…", style = DaybookText.Caption, color = DaybookColors.TextMuted)
+            } else if (errorMessage != null) {
+                Text(
+                    "Couldn't reach AI. $errorMessage",
+                    style = DaybookText.Caption, color = DaybookColors.Danger,
+                    modifier = Modifier.weight(1f)
+                )
+                TextLink(text = "Try again", onClick = viewModel::generate)
+            }
         }
     }
     // H3 — process death while the chat sheet was open loses the in-memory transcript; this at
@@ -616,15 +438,19 @@ private fun AiSummaryPanel(
 
     Spacer(Modifier.height(Spacing.listGap))
 
+    if (summary == null && state.isGenerating) {
+        SoftCard(tint = CardTints.Lavender, modifier = Modifier.fillMaxWidth()) { InsightSkeleton() }
+    }
+
     if (summary != null) {
         // §5.2.D — a distinct "generated content" tint (matches the app's purple/AI identity)
         // instead of the same neutral tint every settings-style card uses, plus a real
         // attribution row + divider marking where metadata ends and the summary body begins.
-        SoftCard(tint = CardTints.Lavender, modifier = Modifier.fillMaxWidth()) {
+        SoftCard(tint = CardTints.Lavender, modifier = Modifier.fillMaxWidth().staggeredEnter(0)) {
             val lavender = CardTints.Lavender
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    DaybookIcons.Bolt,
+                    ModeIcons.Bolt.current(),
                     contentDescription = null,
                     tint = lavender.accent,
                     modifier = Modifier.height(14.dp)
@@ -642,10 +468,10 @@ private fun AiSummaryPanel(
             // is fresh when we can't actually tell. Same warning-badge convention as the fallback
             // storage notice in `AiProvidersSettingsScreen.kt`, sized down to fit inside this card.
             if (summary.settingsFingerprint != state.currentSettingsFingerprint) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(Spacing.sm))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        DaybookIcons.Bolt,
+                        ModeIcons.Bolt.current(),
                         contentDescription = null,
                         tint = DaybookColors.Warning,
                         modifier = Modifier.height(14.dp)
@@ -672,18 +498,6 @@ private fun AiSummaryPanel(
             )
         }
     }
-
-    BottomSheetMenu(
-        visible = showProviderSheet,
-        onDismiss = { showProviderSheet = false },
-        actions = state.availableProviders.map { id ->
-            SheetAction(
-                icon = DaybookIcons.Bolt,
-                label = id.label,
-                onClick = { viewModel.selectProvider(id) }
-            )
-        }
-    )
 }
 
 /**
@@ -710,7 +524,7 @@ private fun DailyReportChatScreen(
         if (visibleMessages.isNotEmpty()) listState.animateScrollToItem(visibleMessages.lastIndex)
     }
 
-    Column(Modifier.fillMaxSize().background(DaybookColors.Bg)) {
+    Column(Modifier.fillMaxSize().themedScreenBg()) {
         BackHeader(title = "Chat about today", onBack = viewModel::closeChat)
 
         LazyColumn(

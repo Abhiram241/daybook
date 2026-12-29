@@ -1,6 +1,19 @@
 package com.daybook.app.ui.components
 
+import com.daybook.app.ui.theme.ThemedTitle
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -37,32 +50,36 @@ fun BackHeader(
     actions: @Composable RowScope.() -> Unit = {}
 ) {
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    Row(
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .background(com.daybook.app.ui.theme.glassFill(DaybookColors.Bg, com.daybook.app.ui.theme.GlassArea.Headers))
             .padding(
                 start = Spacing.screenH,
                 end = Spacing.screenH,
                 top = statusBarTop + Spacing.headerInset,
-                bottom = Spacing.listTop
-            ),
-        verticalAlignment = Alignment.CenterVertically
+                bottom = Spacing.listTop + 4.dp
+            )
+            .heightIn(min = 48.dp)
     ) {
-        CircleIconButton(
-            icon = Icons.AutoMirrored.Filled.ArrowBack,
-            contentDescription = "Back",
-            onClick = onBack,
-            size = IconButtonSize.Lg.dp
-        )
-        Spacer(Modifier.width(Spacing.iconGap))
-        Text(
-            title,
-            style = DaybookText.SectionTitle,
-            color = DaybookColors.TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        actions()
+        // Rounded-square back tile (reference look).
+        val backShape = RoundedCornerShape(14.dp)
+        Box(
+            Modifier
+                .align(Alignment.CenterStart)
+                .size(44.dp)
+                .clip(backShape)
+                .background(DaybookColors.SurfaceElevated)
+                .border(1.dp, DaybookColors.Hairline, backShape)
+                .clickableImpl(remember { MutableInteractionSource() }, onBack),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = DaybookColors.TextPrimary, modifier = Modifier.size(20.dp))
+        }
+        // Centered title, clear of the 44dp tile and trailing actions on both sides.
+        Box(Modifier.align(Alignment.Center).padding(horizontal = 56.dp)) {
+            ThemedTitle(title, DaybookText.SectionTitle.copy(textAlign = TextAlign.Center), Modifier)
+        }
+        Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically, content = actions)
     }
 }

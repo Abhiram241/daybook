@@ -1,5 +1,8 @@
 package com.daybook.app.ui.respond
 
+import com.daybook.app.ui.icons.ModeIcons
+import com.daybook.app.ui.theme.controlSurface
+import com.daybook.app.ui.theme.themedScreenBg
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -31,7 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.clip
-import com.daybook.app.ui.components.BackHeader
+import com.daybook.app.ui.components.*
 import com.daybook.app.ui.components.BigHeadline
 import com.daybook.app.ui.components.DaybookAlertDialog
 import com.daybook.app.ui.components.DaybookChip
@@ -83,7 +86,7 @@ fun RespondScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(DaybookColors.Bg)
+            .themedScreenBg()
     ) {
         // v0.5.3 Phase 4 (§4.1) — pinned back header (owns the status-bar inset).
         BackHeader(title = state.title.ifBlank { "Reminder" }, onBack = onDone)
@@ -102,61 +105,47 @@ fun RespondScreen(
         ) {
             item {
                 BigHeadline(state.title.ifBlank { "Reminder" })
-                Text(
-                    "Scheduled ${state.scheduledTime}",
-                    style = DaybookText.Metadata,
-                    color = DaybookColors.TextMuted
-                )
-                Spacer(Modifier.height(6.dp))
-                // v0.5.3 Phase 4 (§4.3) — TextLink primitive. itemId is resolved
-                // asynchronously in the VM's init; navigating with a blank id would build the
-                // unmatched route "detail/<type>/" and throw, so it is guarded out.
-                TextLink(
-                    "View history",
-                    onClick = { if (vm.itemId.isNotBlank()) onOpenHistory(vm.itemType, vm.itemId) },
-                    color = DaybookColors.TextMuted,
-                    leadingIcon = DaybookIcons.Clock
-                )
+                Spacer(Modifier.height(Spacing.xs))
+                SettingsCard {
+                    SettingsValueRow(
+                        icon = ModeIcons.Calendar.current(),
+                        title = "Scheduled",
+                        value = state.scheduledTime
+                    )
+                    SettingsRowDivider()
+                    // itemId is resolved asynchronously in the VM's init; navigating with a blank id would
+                    // build the unmatched route "detail/<type>/" and throw, so it is guarded out.
+                    SettingsNavRow(
+                        icon = ModeIcons.Timer.current(),
+                        title = "View history",
+                        onClick = { if (vm.itemId.isNotBlank()) onOpenHistory(vm.itemType, vm.itemId) }
+                    )
+                }
             }
 
             when (state.kind) {
                 RespondViewModel.Kind.HABIT -> {
-                    if (state.streak > 0) {
+                    if (state.streak > 0 || state.readOnly) {
                         item {
-                            StatPill(
-                                icon = DaybookIcons.Flame,
-                                value = "${state.streak}",
-                                label = if (state.streak == 1) "day" else "days",
-                                // v0.5.3 Phase 5 (§5.9) — the item's own tint, not a hardcoded Mint.
-                                tint = CardTints.byId(vm.itemId)
-                            )
-                        }
-                    }
-                    if (state.readOnly) {
-                        item {
-                            // v0.5.3 Phase 5 (§5.9) — a locked-state chip with a lock glyph, not a
-                            // bare muted sentence. The "Undo" action moved to the StickySaveBar so
-                            // the primary action is in the same place regardless of state.
-                            Row(
-                                modifier = Modifier
-                                    .clip(AppShapes.pill)
-                                    .background(DaybookColors.SurfaceElevated)
-                                    .border(1.dp, DaybookColors.Border, AppShapes.pill)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    DaybookIcons.Lock,
-                                    contentDescription = null,
-                                    tint = DaybookColors.TextMuted,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    "Already ${state.statusLabel ?: "resolved"}",
-                                    style = DaybookText.Metadata,
-                                    color = DaybookColors.TextMuted
-                                )
+                            SettingsSection("Status") {
+                                if (state.streak > 0) {
+                                    SettingsValueRow(
+                                        icon = ModeIcons.Flame.current(),
+                                        title = "Current streak",
+                                        value = "${state.streak} " + if (state.streak == 1) "day" else "days",
+                                        valueColor = CardTints.byId(vm.itemId).accent
+                                    )
+                                }
+                                if (state.streak > 0 && state.readOnly) SettingsRowDivider()
+                                if (state.readOnly) {
+                                    // The "Undo" action lives in the StickySaveBar so the primary action is
+                                    // in the same place regardless of state.
+                                    SettingsValueRow(
+                                        icon = ModeIcons.Check.current(),
+                                        title = "Already ${state.statusLabel ?: "resolved"}",
+                                        value = "Locked"
+                                    )
+                                }
                             }
                         }
                     }
@@ -184,6 +173,8 @@ fun RespondScreen(
                         // Journal Mode: INTAKE always opens editable + pre-filled — no
                         // read-only recorded-text / "Undo" / "Edit" intermediate. A resolved
                         // log re-saves in place through the same log() path.
+                        SettingsSectionLabel("Your entry")
+                        SoftCard(tint = CardTints.Neutral, modifier = Modifier.fillMaxWidth()) {
                         DaybookTextField(
                             value = state.reply,
                             onValueChange = vm::onReplyChange,
@@ -201,7 +192,7 @@ fun RespondScreen(
                                 style = DaybookText.Metadata,
                                 color = DaybookColors.TextMuted
                             )
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(Spacing.sm))
                             RedFlagPicker(selected = state.redFlag, onSelect = vm::onRedFlagChange)
                             Spacer(Modifier.height(10.dp))
                             DaybookTextField(
@@ -218,6 +209,7 @@ fun RespondScreen(
                                 onClick = { vm.onOutsideFoodChange(!state.outsideFood) }
                             )
                         }
+                        }
                     }
                 }
             }
@@ -231,7 +223,7 @@ fun RespondScreen(
             // if it had saved. Only `log()` (INTAKE's Log/Save) can ever set this.
             state.rejectedMessage?.let {
                 Text(it, style = DaybookText.Metadata, color = DaybookColors.Warning)
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(Spacing.sm))
             }
             when (state.kind) {
                 RespondViewModel.Kind.HABIT -> {
@@ -239,7 +231,7 @@ fun RespondScreen(
                         GhostButton(text = "Undo", onClick = { vm.undo() }, modifier = Modifier.fillMaxWidth())
                     } else {
                         PrimaryButton(text = "Complete", onClick = { vm.complete() }, enabled = !state.busy)
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(Spacing.sm))
                         GhostButton(
                             text = "Skip",
                             onClick = {
@@ -260,7 +252,7 @@ fun RespondScreen(
                     )
                     if (!state.isEdit) {
                         // Journal Mode: Skip is meaningless while editing an existing log.
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(Spacing.sm))
                         GhostButton(
                             text = "Skip",
                             onClick = {
@@ -273,7 +265,7 @@ fun RespondScreen(
                         // ROUND 0: reset a mistaken log back to an unanswered slot. `vm.undo()`
                         // already existed and already called revertFoodMed; it was simply
                         // unreachable from here.
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(Spacing.sm))
                         GhostButton(
                             text = "Reset to not logged",
                             onClick = { confirmReset = true },
